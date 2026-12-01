@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import PageToolbar from '../../components/PageToolbar';
 import StatusFilterChips from '../../components/StatusFilterChips';
 import SearchInput from '../../components/SearchInput';
@@ -8,6 +8,7 @@ import Pagination from '../../components/Pagination';
 import EmptyState from '../../components/EmptyState';
 import ComposeModal from '../../components/inbox/ComposeModal';
 import SignatureModal from '../../components/inbox/SignatureModal';
+import EmailLinks from '../../components/inbox/EmailLinks';
 import PageMenu from '../../components/PageMenu';
 import { MailIcon, PaperclipIcon, PencilIcon, PlusIcon } from '../../components/icons';
 import { api } from '../../lib/api';
@@ -67,6 +68,17 @@ export default function Inbox() {
 
   const isSent = status === 'sent';
 
+  // Gmail sync status, and links from other pages (/inbox?open=in:12 or out:7).
+  const [sync, setSync] = useState(null);
+  const [syncing, setSyncing] = useState(false);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const pendingOpen = useRef(
+    (() => {
+      const m = /^(in|out):(\d+)$/.exec(searchParams.get('open') || '');
+      return m ? { dir: m[1], id: Number(m[2]) } : null;
+    })(),
+  );
+
   const load = useCallback(() => {
     const req = isSent
       ? api.inbox.sentList(token, { q: debouncedSearch, page })
@@ -92,6 +104,41 @@ export default function Inbox() {
     setDetail(null);
     setThread([]);
   }, [status]);
+
+  useEffect(() => {
+    const p = pendingOpen.current;
+    if (!p || !canView) return;
+    if (p.dir === 'out' && status !== 'sent') return setStatus('sent');
+    if (p.dir === 'in' && status === 'sent') return setStatus('inbox');
+    // Deferred so the "folder changed, close the open message" effect (and
+    // React's dev double-run of effects) cannot clear the message right after.
+    const t = setTimeout(() => {
+      pendingOpen.current = null;
+      setSearchParams({}, { replace: true });
+      openMessage(p.id);
+    }, 0);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [status, canView]);
+
+  useEffect(() => {
+    if (!canView) return;
+    api.inbox.syncStatus(token).then(setSync).catch(() => {});
+  }, [canView, token, data]);
+
+  async function syncNow() {
+    setSyncing(true);
+    try {
+      const r = await api.inbox.syncNow(token);
+      setSync(r);
+      if (r.result && r.result.added) toast(`${r.result.added} new message${r.result.added === 1 ? '' : 's'} from Gmail.`, { type: 'success' });
+      load();
+    } catch (err) {
+      toast(err.message, { type: 'error' });
+    } finally {
+      setSyncing(false);
+    }
+  }
 
   useEffect(() => {
     if (canView) api.inbox.getSignature(token).then((r) => setSignature(r.signature || '')).catch(() => {});
@@ -269,6 +316,32 @@ export default function Inbox() {
 
       {error && <p className="mt-4 text-sm text-red-600 dark:text-red-400">{error}</p>}
 
+      {sync && sync.configured && (
+        <div
+          className={`mt-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-2xl px-4 py-2 text-sm ${
+            sync.status === 'ok'
+              ? 'bg-emerald-50 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200'
+              : sync.status === 'needs_reconnect'
+                ? 'bg-amber-50 text-amber-900 dark:bg-amber-950 dark:text-amber-200'
+                : sync.status === 'error'
+                  ? 'bg-red-50 text-red-900 dark:bg-red-950 dark:text-red-200'
+                  : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+          }`}
+        >
+          <span>
+            {sync.status === 'ok' && `● Synced with Gmail${sync.last_sync_at ? ` · last check ${when(sync.last_sync_at, { short: true })}` : ''}`}
+            {sync.status === 'needs_reconnect' && 'Gmail is connected for sending only. To show Gmail Inbox and Sent mail here, reconnect Gmail with read access (the server needs a new Gmail refresh token that includes the gmail.readonly permission).'}
+            {sync.status === 'error' && `Gmail sync problem: ${sync.error}`}
+            {!sync.status && 'Gmail sync has not run yet.'}
+          </span>
+          {canManage && (
+            <button type="button" onClick={syncNow} disabled={syncing} className="font-medium underline disabled:opacity-60">
+              {syncing ? 'Checking…' : 'Sync now'}
+            </button>
+          )}
+        </div>
+      )}
+
       <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,380px)_minmax(0,1fr)]">
         {/* ---------- list ---------- */}
         <div className={`min-w-0 ${selectedId ? 'hidden lg:block' : ''}`}>
@@ -385,6 +458,7 @@ export default function Inbox() {
                   {detail.client_name}
                 </Link>
               )}
+              <EmailLinks direction="out" id={detail.id} token={token} canManage={canManage} />
               <hr className="my-5 border-slate-200 dark:border-slate-700" />
               <div className="whitespace-pre-wrap break-words text-sm leading-relaxed text-slate-800 dark:text-slate-200">{detail.text_body}</div>
               {detail.attachments.length > 0 && (
@@ -502,6 +576,8 @@ export default function Inbox() {
                   )}
                 </div>
               )}
+
+              <EmailLinks direction="in" id={detail.id} token={token} canManage={canManage} />
 
               <hr className="my-5 border-slate-200 dark:border-slate-700" />
 

@@ -566,4 +566,5 @@ router.post('/:id/convert-to-invoice', manage, requirePermission('invoices', 'ma
   res.status(201).json({ invoiceId: lastInsertRowid, invoiceNumber });
 });
 
+router.getQuoteWithItems = getQuoteWithItems;
 module.exports = router;

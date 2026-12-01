@@ -102,6 +102,8 @@ async function sendViaGmail({ from, to, cc, bcc = [], headers, subject, html, at
     err.code = 'GMAIL_SEND_ERROR';
     throw err;
   }
+  const sent = await res.json().catch(() => ({}));
+  return sent && sent.id ? String(sent.id) : null;
 }
 
 // A string `to` (a client's email field, possibly "a@x.com, b@y.com") goes to
@@ -121,7 +123,8 @@ async function sendMail({ to: toRaw, subject, html, attachments, cc: extraCc, bc
 
   if (gmailConfigured()) {
     try {
-      await sendViaGmail({ from, to, cc, bcc, headers, subject, html, attachments, replyTo });
+      const gmailId = await sendViaGmail({ from, to, cc, bcc, headers, subject, html, attachments, replyTo });
+      return { gmailId };
     } catch (err) {
       // Gmail is the sole sender (no fallback): tell the operator, then let the caller see the failure.
       sendOpsAlert(
@@ -130,7 +133,6 @@ async function sendMail({ to: toRaw, subject, html, attachments, cc: extraCc, bc
       );
       throw err;
     }
-    return;
   }
 
   const resend = getResendClient();
@@ -209,4 +211,8 @@ function isEmailConfigured() {
   return Boolean(gmailConfigured() || process.env.RESEND_API_KEY || process.env.SMTP_HOST);
 }
 
-module.exports = { replyToAddress, sendMail, textToHtml, escapeHtml, isEmailConfigured };
+function resetGmailToken() {
+  gmailToken = null;
+}
+
+module.exports = { gmailConfigured, gmailAccessToken, resetGmailToken, replyToAddress, sendMail, textToHtml, escapeHtml, isEmailConfigured };

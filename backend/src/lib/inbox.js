@@ -182,6 +182,11 @@ async function loadBody(id) {
       attachments ? JSON.stringify(attachments) : null,
       id,
     );
+    try {
+      require('./emailLinker').linkInbound(id);
+    } catch (err) {
+      console.error('email link failed', err.message);
+    }
     return true;
   } catch (err) {
     const hint =
@@ -195,6 +200,7 @@ async function loadBody(id) {
 
 // One attachment's bytes, fetched fresh (Resend's download links expire).
 async function fetchAttachment(row, attachmentId) {
+  if (String(row.resend_email_id).startsWith('gmail:')) return require('./gmailSync').fetchGmailAttachment(row, attachmentId);
   const json = await resendGet(`/emails/receiving/${encodeURIComponent(row.resend_email_id)}/attachments`);
   const list = Array.isArray(json) ? json : (json && json.data) || [];
   const att = list.find((a) => String(a.id) === String(attachmentId));

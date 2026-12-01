@@ -889,4 +889,5 @@ router.post('/:id/payments/:paymentId/send-receipt', manage, async (req, res) =>
 // Payment proofs (view / review / reject / delete) live in their own file.
 router.use('/:id/payment-proofs', require('./invoicePaymentProofs'));
 
+router.getInvoiceWithItems = getInvoiceWithItems;
 module.exports = router;

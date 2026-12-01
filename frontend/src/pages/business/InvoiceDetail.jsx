@@ -5,6 +5,7 @@ import { useAuth } from '../../context/AuthContext';
 import { timeAgo, todayPlus } from '../../lib/date';
 import StatusBadge from '../../components/StatusBadge';
 import Accordion from '../../components/Accordion';
+import LinkedEmails from '../../components/LinkedEmails';
 import Modal from '../../components/Modal';
 import EmailPreviewModal from '../../components/EmailPreviewModal';
 import MobileListAccordion from '../../components/MobileListAccordion';
@@ -711,6 +712,10 @@ export default function InvoiceDetail() {
           </Accordion>
         </div>
       )}
+
+      <div className="mt-6">
+        <LinkedEmails type="invoice" id={invoice.id} />
+      </div>
 
       {invoice.notes && (
         <div className="mt-6">

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Modal from '../Modal';
 import { PaperclipIcon, SendIcon, XIcon } from '../icons';
+import { useToast } from '../../context/ToastContext';
 import { api } from '../../lib/api';
 import { MAX_ATTACH_BYTES, MAX_ATTACH_FILES, formatSize, readAttachment } from '../../lib/inboxFormat';
 
@@ -31,6 +32,12 @@ export default function ComposeModal({ open, onClose, mode = 'compose', original
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const messageRef = useRef(null);
+  const { toast } = useToast();
+  const [docOptions, setDocOptions] = useState([]); // documents suggested from what the email is linked to
+  const [docPicked, setDocPicked] = useState([]); // keys of the ones to attach
+  const [drafting, setDrafting] = useState(false);
+  const isReply = mode === 'reply' || mode === 'replyAll';
+  const docKey = (d) => `${d.type}:${d.id}:${d.payment_id || ''}`;
 
   useEffect(() => {
     if (!open) return;
@@ -52,6 +59,8 @@ export default function ComposeModal({ open, onClose, mode = 'compose', original
     setSubject(nextSubject);
     setMessage(signature ? `\n\n${signature}` : '');
     setFiles([]);
+    setDocOptions([]);
+    setDocPicked([]);
     setIncludeOriginal(true);
     setError('');
     setSending(false);
@@ -65,6 +74,28 @@ export default function ComposeModal({ open, onClose, mode = 'compose', original
     }, 50);
     return () => clearTimeout(t);
   }, [open, mode, original, signature]);
+
+  useEffect(() => {
+    if (!open || !isReply || !original) return;
+    api.inbox.suggestions(original.id, token).then((r) => setDocOptions(r.documents || [])).catch(() => {});
+  }, [open, isReply, original, token]);
+
+  async function suggestReply() {
+    setError('');
+    setDrafting(true);
+    try {
+      const r = await api.inbox.suggestReply(original.id, token);
+      setDocOptions(r.documents || []);
+      setDocPicked((r.documents || []).map(docKey));
+      // Draft above the signature, replacing only what is above it.
+      setMessage(signature ? `${r.draft}\n\n${signature}` : r.draft);
+      toast('Draft written — read it and edit before sending.', { type: 'success' });
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setDrafting(false);
+    }
+  }
 
   const totalBytes = files.reduce((n, f) => n + f.size, 0);
 
@@ -107,6 +138,7 @@ export default function ComposeModal({ open, onClose, mode = 'compose', original
       subject,
       message,
       attachments: files.map(({ filename, content_type, data }) => ({ filename, content_type, data })),
+      documents: docOptions.filter((d) => docPicked.includes(docKey(d))).map(({ type, id, payment_id }) => ({ type, id, payment_id })),
     };
     setSending(true);
     try {
@@ -176,15 +208,50 @@ export default function ComposeModal({ open, onClose, mode = 'compose', original
         </div>
 
         <div>
-          <label htmlFor="mail-message" className="text-sm font-medium text-slate-700 dark:text-slate-300">
-            Message
-          </label>
+          <div className="flex items-center justify-between">
+            <label htmlFor="mail-message" className="text-sm font-medium text-slate-700 dark:text-slate-300">
+              Message
+            </label>
+            {isReply && (
+              <button
+                type="button"
+                onClick={suggestReply}
+                disabled={drafting || sending}
+                className="text-sm font-medium text-lagoon-700 hover:underline disabled:opacity-60 dark:text-lagoon-300"
+              >
+                {drafting ? 'Writing a draft…' : '✦ Suggest a reply'}
+              </button>
+            )}
+          </div>
           <textarea id="mail-message" ref={messageRef} value={message} onChange={(e) => setMessage(e.target.value)} rows={9} className={`${field} rounded-2xl`} />
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
             Sent from info@edusolutionsmv.com. Replies come back to this Inbox.
             {(mode === 'reply' || mode === 'replyAll') && ' The original message is quoted below your text.'}
           </p>
         </div>
+
+        {isReply && docOptions.length > 0 && (
+          <div>
+            <p className="text-sm font-medium text-slate-700 dark:text-slate-300">Attach related documents</p>
+            <ul className="mt-1 flex flex-wrap gap-2">
+              {docOptions.map((d) => {
+                const on = docPicked.includes(docKey(d));
+                return (
+                  <li key={docKey(d)}>
+                    <label className={`inline-flex min-h-9 cursor-pointer items-center gap-2 rounded-full border px-3 text-sm ${on ? 'border-lagoon-500 bg-lagoon-50 text-lagoon-800 dark:bg-lagoon-950 dark:text-lagoon-200' : 'border-slate-300 text-slate-700 dark:border-slate-600 dark:text-slate-300'}`}>
+                      <input
+                        type="checkbox"
+                        checked={on}
+                        onChange={() => setDocPicked((p) => (on ? p.filter((k) => k !== docKey(d)) : [...p, docKey(d)]))}
+                      />
+                      {d.label}
+                    </label>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
 
         {mode === 'forward' && originalAttachmentCount > 0 && (
           <label className="flex items-center gap-2 text-sm text-slate-700 dark:text-slate-300">

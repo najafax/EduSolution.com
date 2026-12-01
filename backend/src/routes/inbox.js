@@ -5,6 +5,9 @@ const { escapeHtml } = require('../lib/mailer');
 const { loadBody, fetchAttachment, matchClientId } = require('../lib/inbox');
 const { splitEmails } = require('../lib/emails');
 const outbox = require('../lib/outbox');
+const linker = require('../lib/emailLinker');
+const emailDocuments = require('../lib/emailDocuments');
+const { hasPermission } = require('../lib/permissions');
 
 // The in-app mailbox for info@edusolutionsmv.com. Mail arrives at Resend and is
 // stored by routes/inboxWebhook.js; staff read it here, reply, write new mail,
@@ -60,6 +63,122 @@ router.get('/unread-count', view, (req, res) => {
 });
 
 // ---- signature (per staff member) -----------------------------------------
+// ---- Gmail sync -----------------------------------------------------------------
+router.get('/sync-status', view, (req, res) => {
+  res.json(require('../lib/gmailSync').syncStatus());
+});
+router.post('/sync', manage, async (req, res) => {
+  const result = await require('../lib/gmailSync').syncGmail();
+  res.json({ result, ...require('../lib/gmailSync').syncStatus(), unread: unreadCount() });
+});
+
+// ---- links between emails and documents -----------------------------------------
+const LINK_MODULE = { invoice: 'invoices', quote: 'quotes', shop_order: 'shop', client: 'clients' };
+const ENTITY_TABLE = { invoice: 'invoices', quote: 'quotes', shop_order: 'shop_orders', client: 'clients' };
+
+function checkEntity(req, type, id) {
+  if (!LINK_MODULE[type]) return 'Unknown document type';
+  if (!hasPermission(req.user, LINK_MODULE[type], 'view')) return 'You cannot view that kind of document';
+  if (!db.prepare(`SELECT 1 FROM ${ENTITY_TABLE[type]} WHERE id = ?`).get(Number(id))) return 'Document not found';
+  return null;
+}
+
+// Links shown to a user only include documents they may view.
+function visibleLinks(req, direction, emailId) {
+  return linker.linksFor(direction, emailId).filter((l) => hasPermission(req.user, LINK_MODULE[l.type], 'view'));
+}
+
+function linkRoutes(prefix, direction, table) {
+  router.get(`${prefix}/:id/links`, view, (req, res) => {
+    if (!db.prepare(`SELECT 1 FROM ${table} WHERE id = ?`).get(req.params.id)) return res.status(404).json({ error: 'Message not found' });
+    res.json({ links: visibleLinks(req, direction, Number(req.params.id)) });
+  });
+  router.post(`${prefix}/:id/links`, manage, (req, res) => {
+    const row = db.prepare(`SELECT * FROM ${table} WHERE id = ?`).get(req.params.id);
+    if (!row) return res.status(404).json({ error: 'Message not found' });
+    const { entity_type: type, entity_id: entityId } = req.body || {};
+    const problem = checkEntity(req, type, entityId);
+    if (problem) return res.status(400).json({ error: problem });
+    linker.add(direction, row.id, type, Number(entityId), 'manual');
+    if (!row.client_id && type === 'client') db.prepare(`UPDATE ${table} SET client_id = ? WHERE id = ?`).run(Number(entityId), row.id);
+    res.status(201).json({ links: visibleLinks(req, direction, row.id) });
+  });
+}
+linkRoutes('', 'in', 'inbound_emails');
+linkRoutes('/sent', 'out', 'sent_emails');
+
+// Re-run the automatic matcher on one message ("Re-check links").
+router.post('/:id/relink', manage, (req, res) => {
+  if (!db.prepare('SELECT 1 FROM inbound_emails WHERE id = ?').get(req.params.id)) return res.status(404).json({ error: 'Message not found' });
+  linker.linkInbound(Number(req.params.id));
+  res.json({ links: visibleLinks(req, 'in', Number(req.params.id)) });
+});
+
+router.delete('/links/:linkId', manage, (req, res) => {
+  const info = db.prepare('DELETE FROM email_links WHERE id = ?').run(req.params.linkId);
+  if (!info.changes) return res.status(404).json({ error: 'Link not found' });
+  res.json({ ok: true });
+});
+
+// Every email about one document: received, sent from the Inbox/Gmail, and the
+// automatic emails the app itself sent for it (quote/invoice/reminder/receipt).
+router.get('/for/:type/:entityId', view, (req, res) => {
+  const { type, entityId } = req.params;
+  const problem = checkEntity(req, type, entityId);
+  if (problem) return res.status(problem === 'Document not found' ? 404 : 403).json({ error: problem });
+  const id = Number(entityId);
+
+  const inbound = db
+    .prepare(
+      `SELECT m.id, m.subject, substr(m.text_body, 1, 400) AS snippet, m.from_name, m.from_email, m.received_at AS at, l.method
+         FROM email_links l JOIN inbound_emails m ON m.id = l.email_id
+        WHERE l.direction = 'in' AND l.entity_type = ? AND l.entity_id = ? AND m.trashed = 0`,
+    )
+    .all(type, id);
+  const sent = db
+    .prepare(
+      `SELECT s.id, s.subject, substr(s.text_body, 1, 400) AS snippet, s.to_emails, s.sent_by_name, s.created_at AS at, l.method
+         FROM email_links l JOIN sent_emails s ON s.id = l.email_id
+        WHERE l.direction = 'out' AND l.entity_type = ? AND l.entity_id = ?`,
+    )
+    .all(type, id);
+  const automatic = ['invoice', 'quote'].includes(type)
+    ? db
+        .prepare("SELECT id, type, to_email, subject, sent_by_name, created_at AS at FROM email_log WHERE entity_type = ? AND entity_id = ?")
+        .all(type, id)
+    : [];
+
+  const items = [
+    ...inbound.map((m) => ({ direction: 'in', id: m.id, subject: m.subject, snippet: m.snippet, who: m.from_name || m.from_email, at: m.at, method: m.method })),
+    ...sent.map((m) => ({ direction: 'out', id: m.id, subject: m.subject, snippet: m.snippet, who: m.sent_by_name || 'Staff', to: m.to_emails, at: m.at, method: m.method })),
+    ...automatic.map((m) => ({ direction: 'auto', id: m.id, subject: m.subject, snippet: '', who: m.sent_by_name || 'Automatic', to: m.to_email, at: m.at, kind: m.type })),
+  ].sort((a, b) => (a.at < b.at ? 1 : -1));
+  res.json({ items });
+});
+
+// Documents that could be attached to a reply, from what the email is linked to.
+router.get('/:id/suggestions', view, (req, res) => {
+  if (!db.prepare('SELECT 1 FROM inbound_emails WHERE id = ?').get(req.params.id)) return res.status(404).json({ error: 'Message not found' });
+  const links = visibleLinks(req, 'in', Number(req.params.id));
+  res.json({ documents: emailDocuments.suggestFor(links) });
+});
+
+// An AI-written starting point for the reply. Never sent automatically.
+router.post('/:id/suggest-reply', manage, async (req, res) => {
+  const replyDraft = require('../lib/replyDraft');
+  if (!replyDraft.isConfigured()) return res.status(503).json({ error: 'AI drafting is not set up (ANTHROPIC_API_KEY is missing on the server).' });
+  const row = db.prepare('SELECT * FROM inbound_emails WHERE id = ?').get(req.params.id);
+  if (!row) return res.status(404).json({ error: 'Message not found' });
+  const links = visibleLinks(req, 'in', row.id);
+  const documents = emailDocuments.suggestFor(links);
+  try {
+    const draft = await replyDraft.draftReply({ message: row, links, documents });
+    res.json({ draft, documents });
+  } catch (err) {
+    res.status(502).json({ error: err.message || 'The AI could not write a draft' });
+  }
+});
+
 router.get('/signature', view, (req, res) => {
   const row = db.prepare('SELECT email_signature FROM users WHERE id = ?').get(req.user.id);
   res.json({ signature: (row && row.email_signature) || '' });
@@ -141,6 +260,11 @@ router.post('/compose', manage, async (req, res) => {
   const msg = outbox.checkMessage(body.message, uploads.files);
   if (!msg.ok) return res.status(400).json({ error: msg.message });
 
+  const docs = await emailDocuments.renderMany(body.documents, req.user);
+  if (!docs.ok) return res.status(400).json({ error: docs.message });
+  const withDocs = outbox.addFiles(uploads.files, docs.files);
+  if (!withDocs.ok) return res.status(400).json({ error: withDocs.message });
+
   const clientId = matchClientId(addressing.to[0].toLowerCase());
   try {
     const id = await outbox.sendAndRecord({
@@ -148,7 +272,8 @@ router.post('/compose', manage, async (req, res) => {
       addressing,
       subject: outbox.cleanSubject(body.subject),
       text: msg.text,
-      files: uploads.files,
+      files: withDocs.files,
+      links: docs.links,
       clientId,
       user: req.user,
     });
@@ -385,6 +510,11 @@ router.post('/:id/reply', manage, async (req, res) => {
       error: row.from_email ? addressing.message : 'This message has no sender address to reply to',
     });
   }
+  const docs = await emailDocuments.renderMany(body.documents, req.user);
+  if (!docs.ok) return res.status(400).json({ error: docs.message });
+  const withDocs = outbox.addFiles(uploads.files, docs.files);
+  if (!withDocs.ok) return res.status(400).json({ error: withDocs.message });
+
   const own = outbox.ownAddresses();
   if (addressing.to.every((e) => own.has(e.toLowerCase())) && addressing.cc.length === 0) {
     return res.status(400).json({ error: 'This message came from our own address, so there is nobody to reply to' });
@@ -401,7 +531,8 @@ router.post('/:id/reply', manage, async (req, res) => {
       subject,
       text: msg.text,
       extraHtml: quotedOriginal(row),
-      files: uploads.files,
+      files: withDocs.files,
+      links: docs.links,
       headers: outbox.threadHeaders(row),
       inReplyToId: row.id,
       clientId: row.client_id || null,

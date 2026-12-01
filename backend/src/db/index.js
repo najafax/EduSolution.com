@@ -1178,6 +1178,44 @@ for (const [name, ddl] of [
   if (!inboundColumns.has(name)) db.exec(`ALTER TABLE inbound_emails ADD COLUMN ${name} ${ddl};`);
 }
 
+// Gmail sync + email links: where a message came from, and which documents it
+// belongs to. inbound_emails/sent_emails already hold real rows, so guarded ALTERs.
+if (!inboundColumns.has('source')) db.exec("ALTER TABLE inbound_emails ADD COLUMN source TEXT NOT NULL DEFAULT 'resend';");
+const sentColumns = new Set(db.prepare('PRAGMA table_info(sent_emails)').all().map((c) => c.name));
+for (const [name, ddl] of [
+  ['gmail_id', 'TEXT'],
+  ['message_id', "TEXT NOT NULL DEFAULT ''"],
+  ['source', "TEXT NOT NULL DEFAULT 'app'"],
+]) {
+  if (!sentColumns.has(name)) db.exec(`ALTER TABLE sent_emails ADD COLUMN ${name} ${ddl};`);
+}
+db.exec(`
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_sent_emails_gmail ON sent_emails(gmail_id) WHERE gmail_id IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS idx_inbound_emails_msgid ON inbound_emails(message_id);
+  -- Which documents an email belongs to. direction 'in' = inbound_emails,
+  -- 'out' = sent_emails. method says how the link was found.
+  CREATE TABLE IF NOT EXISTS email_links (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    direction TEXT NOT NULL,
+    email_id INTEGER NOT NULL,
+    entity_type TEXT NOT NULL,
+    entity_id INTEGER NOT NULL,
+    method TEXT NOT NULL DEFAULT 'manual',
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE(direction, email_id, entity_type, entity_id)
+  );
+  CREATE INDEX IF NOT EXISTS idx_email_links_entity ON email_links(entity_type, entity_id);
+  CREATE TABLE IF NOT EXISTS gmail_sync_state (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    last_sync_at TEXT,
+    cursor_epoch INTEGER,
+    status TEXT NOT NULL DEFAULT '',
+    error TEXT NOT NULL DEFAULT '',
+    relinked INTEGER NOT NULL DEFAULT 0
+  );
+  INSERT OR IGNORE INTO gmail_sync_state (id) VALUES (1);
+`);
+
 if (!userColumns.has('notify_payment_proofs')) {
   db.exec(`ALTER TABLE users ADD COLUMN notify_payment_proofs INTEGER NOT NULL DEFAULT 0;`);
 }

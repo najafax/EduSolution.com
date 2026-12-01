@@ -145,7 +145,7 @@ function checkMessage(message, files) {
  * Throws whatever sendMail throws (the caller maps EMAIL_NOT_CONFIGURED to 503);
  * nothing is recorded unless the send succeeded.
  */
-async function sendAndRecord({ kind, addressing, subject, text, extraHtml = '', files = [], headers, inReplyToId = null, clientId = null, user }) {
+async function sendAndRecord({ kind, addressing, subject, text, extraHtml = '', files = [], headers, inReplyToId = null, clientId = null, links = [], user }) {
   // If the message ends with the sender's saved signature (the compose form
   // pre-fills it), send that part as a styled block instead of plain text. The
   // stored copy in Sent keeps the plain text as typed.
@@ -165,7 +165,7 @@ async function sendAndRecord({ kind, addressing, subject, text, extraHtml = '', 
     signatureHtml = '';
   }
   const html = (body ? mailer.textToHtml(body) : '') + signatureHtml + extraHtml;
-  await mailer.sendMail({
+  const sentInfo = await mailer.sendMail({
     to: addressing.to,
     cc: addressing.cc,
     bcc: addressing.bcc,
@@ -178,10 +178,10 @@ async function sendAndRecord({ kind, addressing, subject, text, extraHtml = '', 
   const insert = db.transaction(() => {
     const info = db
       .prepare(
-        `INSERT INTO sent_emails (kind, to_emails, cc_emails, bcc_emails, subject, text_body, in_reply_to_id, client_id, sent_by_name)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO sent_emails (kind, to_emails, cc_emails, bcc_emails, subject, text_body, in_reply_to_id, client_id, sent_by_name, gmail_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(kind, addressing.to.join(', '), addressing.cc.join(', '), addressing.bcc.join(', '), subject, text, inReplyToId, clientId, user.name);
+      .run(kind, addressing.to.join(', '), addressing.cc.join(', '), addressing.bcc.join(', '), subject, text, inReplyToId, clientId, user.name, (sentInfo && sentInfo.gmailId) || null);
     const fileStmt = db.prepare(
       'INSERT INTO sent_email_files (sent_email_id, filename, content_type, size, data) VALUES (?, ?, ?, ?, ?)',
     );
@@ -189,6 +189,13 @@ async function sendAndRecord({ kind, addressing, subject, text, extraHtml = '', 
     return Number(info.lastInsertRowid);
   });
   const id = insert();
+
+  try {
+    const { linkSent } = require('./emailLinker');
+    linkSent(id, links);
+  } catch (err) {
+    console.error('email link failed', err.message);
+  }
 
   try {
     logEmail({

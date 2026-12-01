@@ -420,6 +420,11 @@ async function generateDueRecurringInvoices() {
 }
 
 function startScheduler() {
+  // Every 2 minutes: copy new Gmail Inbox/Sent mail into the in-app mailbox
+  // (does nothing unless the Gmail settings are present).
+  cron.schedule('*/2 * * * *', () => {
+    require('./gmailSync').syncGmail().catch((err) => jobFailed('[gmail-sync] job failed:', err));
+  });
   // Daily 05:00: trim the error log (resolved after 30 days, anything after 90).
   cron.schedule('0 5 * * *', () => {
     try {

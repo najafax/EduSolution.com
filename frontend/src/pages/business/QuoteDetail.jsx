@@ -5,6 +5,7 @@ import { useAuth } from '../../context/AuthContext';
 import { todayPlus, timeAgo } from '../../lib/date';
 import StatusBadge from '../../components/StatusBadge';
 import Accordion from '../../components/Accordion';
+import LinkedEmails from '../../components/LinkedEmails';
 import EmailPreviewModal from '../../components/EmailPreviewModal';
 import VoidReasonModal from '../../components/VoidReasonModal';
 import { PencilIcon, DownloadIcon, SendIcon, InvoiceIcon, XIcon, LinkIcon } from '../../components/icons';
@@ -289,6 +290,10 @@ export default function QuoteDetail() {
             </div>
           </div>
         </Accordion>
+      </div>
+
+      <div className="mt-6">
+        <LinkedEmails type="quote" id={quote.id} />
       </div>
 
       {quote.notes && (
