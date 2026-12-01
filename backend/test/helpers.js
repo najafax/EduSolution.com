@@ -20,7 +20,7 @@ function freePort() {
   });
 }
 
-async function startServer(requestedPort) {
+async function startServer(requestedPort, extraEnv = {}) {
   const port = await freePort(); // the requested number is only a hint
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'edu-test-'));
   const dbPath = path.join(dir, 'test.sqlite3');
@@ -37,6 +37,8 @@ async function startServer(requestedPort) {
     ANTHROPIC_API_KEY: '',
     FACEBOOK_PAGE_ACCESS_TOKEN: '',
     BUSINESS_TIMEZONE: 'Indian/Maldives',
+    BML_API_KEY: '',
+    ...extraEnv,
   };
   const mk = spawnSync('node', ['scripts/create-user.js', '--name', 'Boss', '--email', 'boss@test.com', '--password', 'Test12345', '--role', 'super_admin'], { cwd: ROOT, env });
   if (mk.status !== 0) throw new Error(`create-user failed: ${mk.stderr}`);

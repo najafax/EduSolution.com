@@ -17,6 +17,15 @@ function itemsTable(items) {
   return `<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%;font-size:14px">${rows}</table>`;
 }
 
+// Who hears about shop activity: the notify address(es) in shop settings, else
+// every active user who opted in to enquiry emails.
+function staffRecipients(settings) {
+  const fromSettings = splitEmails((settings && settings.notify_email) || '').filter((e) => EMAIL_RE.test(e));
+  return fromSettings.length
+    ? fromSettings
+    : db.prepare('SELECT email FROM users WHERE active = 1 AND notify_enquiries = 1').all().map((r) => r.email);
+}
+
 // Best-effort, never blocks or fails the order. Customer gets a confirmation
 // (when they gave an email); staff get a heads-up.
 async function notifyNewOrder(order, items) {
@@ -32,7 +41,11 @@ async function notifyNewOrder(order, items) {
       const bank = settings.bank_details || (db.prepare('SELECT bank_details FROM business_settings WHERE id = 1').get() || {}).bank_details || '';
       if (bank) payment += `<p>Please transfer to:<br><span style="white-space:pre-line">${escapeHtml(bank)}</span><br>Reference: <b>${escapeHtml(order.number)}</b></p>`;
     }
-    if (order.payment_method === 'card') payment += '<p>We will send you a secure card payment link shortly.</p>';
+    if (order.payment_method === 'card') {
+      payment += process.env.BML_API_KEY
+        ? `<p>You can pay securely by card any time here: <a href="${trackUrl}">${trackUrl}</a></p>`
+        : '<p>We will send you a secure card payment link shortly.</p>';
+    }
     try {
       await sendMail({
         to: order.email,
@@ -51,10 +64,7 @@ async function notifyNewOrder(order, items) {
     }
   }
 
-  const fromSettings = splitEmails(settings.notify_email || '').filter((e) => EMAIL_RE.test(e));
-  const recipients = fromSettings.length
-    ? fromSettings
-    : db.prepare('SELECT email FROM users WHERE active = 1 AND notify_enquiries = 1').all().map((r) => r.email);
+  const recipients = staffRecipients(settings);
   if (recipients.length === 0) return;
   const staffUrl = `${process.env.CLIENT_ORIGIN || ''}/shop?tab=orders`;
   for (const to of recipients) {
@@ -76,4 +86,4 @@ async function notifyNewOrder(order, items) {
   }
 }
 
-module.exports = { notifyNewOrder, money, PAYMENT_LABELS };
+module.exports = { notifyNewOrder, staffRecipients, money, PAYMENT_LABELS };

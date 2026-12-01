@@ -683,39 +683,19 @@ router.post('/:id/remind', manage, async (req, res) => {
   res.json(getInvoiceWithItems(req.params.id));
 });
 
-router.post('/:id/payments', manage, (req, res) => {
-  const data = getInvoiceWithItems(req.params.id);
-  if (!data) return res.status(404).json({ error: 'Invoice not found' });
-  if (data.invoice.status === 'void' || data.invoice.status === 'draft') {
-    return res.status(400).json({ error: `cannot record a payment against a ${data.invoice.status} invoice` });
-  }
-
-  const { amount, method = 'bank_transfer', reference = '', notes = '', paid_at } = req.body || {};
-  const amountNum = roundCents(amount);
-  if (!Number.isFinite(amountNum) || amountNum <= 0) {
-    return res.status(400).json({ error: 'amount must be a positive number' });
-  }
-  if (amountNum > data.invoice.balance_due + 0.001) {
-    return res.status(400).json({ error: `amount cannot exceed the balance due (${data.invoice.balance_due})` });
-  }
-  const validMethods = ['cash', 'bank_transfer', 'card', 'cheque', 'other'];
-  if (!validMethods.includes(method)) {
-    return res.status(400).json({ error: `method must be one of: ${validMethods.join(', ')}` });
-  }
-  const paidAt = paid_at || today();
-  const paidAtError = dateError(paidAt, 'paid_at');
-  if (paidAtError) return res.status(400).json({ error: paidAtError });
-  if (paidAt > today()) return res.status(400).json({ error: 'paid_at cannot be in the future' });
-
-  // The payment row, the invoice's running total/status and any license
-  // renewal it triggers all commit together or not at all.
-  const record = db.transaction(() => {
+// Records a payment against an invoice: the payment row, the invoice's running
+// total/status and any licence renewal it triggers all commit together or not at
+// all. Shared by the staff route below and by the BML card-payment confirmation
+// (lib/cardPayments.js), so both write identical rows. `data` is
+// getInvoiceWithItems(id); the caller has already validated the amount.
+function recordPayment(data, id, { amountNum, method, reference, notes, paidAt }, actorName) {
+  return db.transaction(() => {
     const receiptNumber = nextReceiptNumber();
     const result = db
       .prepare(
         'INSERT INTO payments (receipt_number, invoice_id, amount, method, reference, notes, paid_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
       )
-      .run(receiptNumber, req.params.id, amountNum, method, reference, notes, paidAt);
+      .run(receiptNumber, id, amountNum, method, reference, notes, paidAt);
 
     const newAmountPaid = roundCents(data.invoice.amount_paid + amountNum);
     const newStatus = newAmountPaid >= data.invoice.total ? 'paid' : data.invoice.status;
@@ -723,7 +703,7 @@ router.post('/:id/payments', manage, (req, res) => {
     db.prepare(`UPDATE invoices SET amount_paid = ?, status = ?, updated_at = datetime('now') WHERE id = ?`).run(
       newAmountPaid,
       newStatus,
-      req.params.id,
+      id,
     );
 
     const payment = db.prepare('SELECT * FROM payments WHERE id = ?').get(result.lastInsertRowid);
@@ -780,16 +760,41 @@ router.post('/:id/payments', manage, (req, res) => {
         if (wasCancelled) {
           db.prepare(`UPDATE licenses SET status = 'active', updated_at = datetime('now') WHERE id = ?`).run(license.id);
         }
-        const nextExpiry = renewLicense(license, req.user.name, amountByDescription.get(key));
+        const nextExpiry = renewLicense(license, actorName, amountByDescription.get(key));
         autoRenewedLicenses.push({ id: license.id, name: license.name, expiry_date: nextExpiry, reactivated: wasCancelled });
       }
     }
   }
 
     return { payment, autoRenewedLicenses };
-  });
+  })();
+}
 
-  const { payment, autoRenewedLicenses } = record();
+router.post('/:id/payments', manage, (req, res) => {
+  const data = getInvoiceWithItems(req.params.id);
+  if (!data) return res.status(404).json({ error: 'Invoice not found' });
+  if (data.invoice.status === 'void' || data.invoice.status === 'draft') {
+    return res.status(400).json({ error: `cannot record a payment against a ${data.invoice.status} invoice` });
+  }
+
+  const { amount, method = 'bank_transfer', reference = '', notes = '', paid_at } = req.body || {};
+  const amountNum = roundCents(amount);
+  if (!Number.isFinite(amountNum) || amountNum <= 0) {
+    return res.status(400).json({ error: 'amount must be a positive number' });
+  }
+  if (amountNum > data.invoice.balance_due + 0.001) {
+    return res.status(400).json({ error: `amount cannot exceed the balance due (${data.invoice.balance_due})` });
+  }
+  const validMethods = ['cash', 'bank_transfer', 'card', 'cheque', 'other'];
+  if (!validMethods.includes(method)) {
+    return res.status(400).json({ error: `method must be one of: ${validMethods.join(', ')}` });
+  }
+  const paidAt = paid_at || today();
+  const paidAtError = dateError(paidAt, 'paid_at');
+  if (paidAtError) return res.status(400).json({ error: paidAtError });
+  if (paidAt > today()) return res.status(400).json({ error: 'paid_at cannot be in the future' });
+
+  const { payment, autoRenewedLicenses } = recordPayment(data, req.params.id, { amountNum, method, reference, notes, paidAt }, req.user.name);
   res.status(201).json({ payment, invoice: getInvoiceWithItems(req.params.id).invoice, autoRenewedLicenses });
 });
 
@@ -890,4 +895,5 @@ router.post('/:id/payments/:paymentId/send-receipt', manage, async (req, res) =>
 router.use('/:id/payment-proofs', require('./invoicePaymentProofs'));
 
 router.getInvoiceWithItems = getInvoiceWithItems;
+router.recordPayment = recordPayment;
 module.exports = router;

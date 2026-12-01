@@ -1,4 +1,5 @@
 const { Router } = require('express');
+const bml = require('../lib/bml');
 const db = require('../db');
 const { shopOrderLimiter } = require('../middleware/rateLimit');
 const { EMAIL_RE } = require('../lib/emails');
@@ -47,6 +48,7 @@ function shopSettings() {
     warranty_note: s.warranty_note,
     terms: s.terms,
     card_enabled: Boolean(s.card_enabled),
+    card_online: Boolean(s.card_enabled) && bml.isConfigured(),
     has_bank_details: Boolean(s.bank_details || (biz && biz.bank_details)),
     currency: String(biz.currency_symbol || 'MVR').trim() || 'MVR',
   };
@@ -289,6 +291,7 @@ router.post('/orders', shopOrderLimiter, (req, res) => {
     token: order.public_token,
     total: order.total,
     payment_method: order.payment_method,
+    pay_online: method === 'card' && bml.isConfigured(),
     bank_details: method === 'bank_transfer' ? settings.bank_details || biz.bank_details || '' : '',
   });
   notifyNewOrder(order, items).catch((err) => console.error('shop order notify failed', err.message));
@@ -314,6 +317,7 @@ router.get('/orders/:token', (req, res) => {
       created_at: order.created_at,
       bank_details: order.payment_method === 'bank_transfer' ? settings.bank_details || biz.bank_details || '' : '',
       payment_link: order.payment_method === 'card' && order.payment_status === 'unpaid' ? order.payment_link : '',
+      pay_online: order.payment_method === 'card' && order.payment_status === 'unpaid' && order.status !== 'cancelled' && bml.isConfigured(),
     },
     items,
   });

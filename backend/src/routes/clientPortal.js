@@ -11,6 +11,7 @@ const {
   portalForgotPasswordLimiter,
   portalResetPasswordLimiter,
   portalAcceptInviteLimiter,
+  cardPayLimiter,
 } = require('../middleware/rateLimit');
 const { sendMail } = require('../lib/mailer');
 const { renderQuotePdf, renderInvoicePdf, renderReceiptPdf } = require('../lib/pdf');
@@ -395,6 +396,18 @@ router.get('/invoices/:id', requireClientAuth, (req, res) => {
   markViewed('invoices', data.invoice.id);
   const settings = db.prepare('SELECT * FROM business_settings WHERE id = 1').get();
   res.json({ ...data, invoice: invoiceForClient(data.invoice), client: clientForClient(data.client), settings: publicSettings(settings) });
+});
+
+// Pay (part of) one of the client's own invoices by card through BML Connect.
+router.post('/invoices/:id/pay', requireClientAuth, cardPayLimiter, async (req, res) => {
+  const data = getClientInvoice(req.clientAccount.client_id, req.params.id);
+  if (!data) return res.status(404).json({ error: 'Invoice not found' });
+  try {
+    const { url } = await require('../lib/cardPayments').startInvoice(data.invoice.id, req.body && req.body.amount);
+    res.json({ url });
+  } catch (err) {
+    res.status(err.status || 502).json({ error: err.status ? err.message : 'We could not start the card payment. Please try again in a moment.' });
+  }
 });
 
 const PAYMENT_PROOF_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];

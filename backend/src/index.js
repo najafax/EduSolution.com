@@ -35,6 +35,7 @@ const facebookPostsRoutes = require('./routes/facebookPosts');
 const errorLogRoutes = require('./routes/errorLog');
 const inboxRoutes = require('./routes/inbox');
 const resendWebhook = require('./routes/inboxWebhook');
+const cardPaymentRoutes = require('./routes/cardPayments');
 const shopRoutes = require('./routes/shop');
 const shopPublicRoutes = require('./routes/shopPublic');
 const { recordError } = require('./lib/errorLog');
@@ -76,6 +77,8 @@ app.use('/api/client-errors', express.json({ limit: '32kb' }), errorLogRoutes.in
 // Resend's inbound-email webhook needs the raw bytes to check its signature.
 app.post('/api/webhooks/resend', express.raw({ type: '*/*', limit: '2mb' }), resendWebhook);
 app.use(express.json({ limit: '8mb' }));
+// BML Connect's payment confirmation webhook (signature-checked in the handler).
+app.post('/api/webhooks/bml', cardPaymentRoutes.webhook);
 
 app.get('/api/health', (req, res) => res.json({ ok: true }));
 app.use('/api/auth', authRoutes);
@@ -92,6 +95,7 @@ app.use('/api/capital-contributions', capitalContributionsRoutes);
 app.use('/api/owner-draws', ownerDrawsRoutes);
 app.use('/api/recurring-invoices', recurringRoutes);
 app.use('/api/licenses', licensesRoutes);
+app.use('/api/public/pay', cardPaymentRoutes.publicRouter);
 app.use('/api/public/shop', shopPublicRoutes);
 app.use('/api/public', publicRoutes);
 app.use('/api/shop', shopRoutes);

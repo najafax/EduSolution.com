@@ -4,7 +4,7 @@ import { shopApi, imgUrl, money } from './shopApi.js';
 import { CartProvider, useCart } from './cart.jsx';
 import { ProductImage, Spinner, whatsappLink, EMBER } from './ui.jsx';
 import { Home, Catalogue, ProductPage, Terms } from './pages.jsx';
-import { Checkout, OrderPage } from './checkout.jsx';
+import { Checkout, OrderPage, PayReturn } from './checkout.jsx';
 
 const ShopContext = createContext(null);
 export const useShop = () => useContext(ShopContext);
@@ -191,6 +191,7 @@ export default function ShopApp() {
               <Route path="/product/:id" element={<ProductPage />} />
               <Route path="/checkout" element={<Checkout />} />
               <Route path="/order/:token" element={<OrderPage />} />
+              <Route path="/pay/return" element={<PayReturn />} />
               <Route path="/terms" element={<Terms />} />
               <Route path="*" element={<Home />} />
             </Routes>

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { api } from '../lib/api';
 import StatusBadge from '../components/StatusBadge';
+import PayByCardButton from '../components/PayByCardButton';
 
 export default function PublicInvoice() {
   const { token } = useParams();
@@ -146,6 +147,10 @@ export default function PublicInvoice() {
             <p className="font-medium text-slate-500 dark:text-slate-400">Notes</p>
             <p className="mt-1 whitespace-pre-line text-slate-600 dark:text-slate-400">{invoice.notes}</p>
           </div>
+        )}
+
+        {invoice.status === 'sent' && (
+          <PayByCardButton balance={invoice.balance_due} symbol={symbol} start={(amount) => api.public.payInvoice(token, amount)} />
         )}
 
         {error && <p className="mt-6 text-sm text-red-600 dark:text-red-400">{error}</p>}

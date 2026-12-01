@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { api } from '../../lib/api';
 import { usePortalAuth } from '../../context/PortalAuthContext';
 import StatusBadge from '../../components/StatusBadge';
+import PayByCardButton from '../../components/PayByCardButton';
 import { ChevronRightIcon, DownloadIcon, UploadIcon } from '../../components/icons';
 import { resizeImage, dataUriByteLength } from '../../lib/imageResize';
 
@@ -273,6 +274,14 @@ export default function PortalInvoiceDetail() {
             to pay) and when the business hasn't filled bank_details in at
             all, same "only show the exception case" convention the rest
             of this app already follows. */}
+        {invoice.status === 'sent' && (
+          <PayByCardButton
+            balance={invoice.balance_due}
+            symbol={settings?.currency_symbol || ''}
+            start={(amount) => api.portal.invoices.pay(invoice.id, amount, token)}
+          />
+        )}
+
         {invoice.balance_due > 0 && settings?.bank_details && (
           <div className="mt-6 rounded-lg border border-lagoon-100 bg-lagoon-50/60 p-4 text-sm dark:border-lagoon-900 dark:bg-lagoon-950/40">
             <p className="font-medium text-slate-700 dark:text-slate-200">How to pay</p>

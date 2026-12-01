@@ -11,6 +11,22 @@ const base = {
   legacyHeaders: false,
 };
 
+// Starting a card payment calls BML and writes a row, so cap it per visitor.
+const cardPayLimiter = rateLimit({
+  ...base,
+  windowMs: 60 * 60 * 1000,
+  limit: 20,
+  handler: jsonHandler('Too many payment attempts. Please try again in a little while.'),
+});
+
+// The return page re-checks the payment with BML a few times while it waits.
+const cardReturnLimiter = rateLimit({
+  ...base,
+  windowMs: 10 * 60 * 1000,
+  limit: 60,
+  handler: jsonHandler('Please wait a moment and refresh this page.'),
+});
+
 // Brute-force protection on password checking. Counts every attempt, not
 // just failures — a client hammering login is unusual regardless of outcome.
 const loginLimiter = rateLimit({
@@ -119,6 +135,8 @@ const shopOrderLimiter = rateLimit({
 
 module.exports = {
   shopOrderLimiter,
+  cardPayLimiter,
+  cardReturnLimiter,
   enquiryLimiter,
   publicRespondLimiter,
   loginLimiter,

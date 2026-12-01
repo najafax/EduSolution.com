@@ -500,6 +500,10 @@ export const api = {
       request(`/public/quotes/${publicToken}/respond`, { method: 'POST', body: { response } }),
     getInvoice: (publicToken) => request(`/public/invoices/${publicToken}`),
     sendEnquiry: (payload) => request('/public/enquiries', { method: 'POST', body: payload }),
+    // Card payments through BML Connect (see lib/cardPayments.js on the backend).
+    payConfig: () => request('/public/pay/config'),
+    payInvoice: (publicToken, amount) => request(`/public/pay/invoice/${publicToken}`, { method: 'POST', body: amount ? { amount } : {} }),
+    payReturn: (payToken) => request(`/public/pay/return/${payToken}`, { method: 'POST', body: {} }),
     openQuotePdf: (publicToken) => openPdf(`/public/quotes/${publicToken}/pdf`),
     openInvoicePdf: (publicToken) => openPdf(`/public/invoices/${publicToken}/pdf`),
     // The public marketing site's one combined content fetch — posts,
@@ -615,6 +619,7 @@ export const api = {
       get: (id, token) => request(`/portal/invoices/${id}`, { token }),
       openPdf: (id, token) => openPdf(`/portal/invoices/${id}/pdf`, token),
       openReceiptPdf: (id, paymentId, token) => openPdf(`/portal/invoices/${id}/payments/${paymentId}/pdf`, token),
+      pay: (id, amount, token) => request(`/portal/invoices/${id}/pay`, { method: 'POST', body: amount ? { amount } : {}, token }),
       uploadPaymentProof: (id, payload, token) =>
         request(`/portal/invoices/${id}/payment-proof`, { method: 'POST', body: payload, token }),
     },

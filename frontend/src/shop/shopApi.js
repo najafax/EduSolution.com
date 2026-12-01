@@ -25,6 +25,17 @@ export const shopApi = {
   },
 };
 
+// Card payments (BML Connect). Lives next to the shop API on the same host.
+const PAY = API.replace(/\/shop$/, '/pay');
+async function payPost(path) {
+  const res = await fetch(`${PAY}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'We could not start the card payment. Please try again.');
+  return data;
+}
+shopApi.payOrder = (token) => payPost(`/shop/${token}`);
+shopApi.payReturn = (p) => payPost(`/return/${p}`);
+
 export const imgUrl = (id) => `${API}/images/${id}`;
 export const promoImgUrl = (id) => `${API}/promotions/${id}/image`;
 export const heroImgUrl = () => `${API}/hero-image`;

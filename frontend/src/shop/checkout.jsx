@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { shopApi, money } from './shopApi.js';
 import { useCart } from './cart.jsx';
 import { useShop } from './ShopApp.jsx';
@@ -64,6 +64,17 @@ export function Checkout() {
         ? whatsappLink(settings.whatsapp, `Hi, I just placed order ${r.number} (${money(cart.total, cur)}):\n${lines}\nDelivery: ${f.island}${f.boat ? `, ${f.boat}` : ''}. Name: ${f.name}.`)
         : '';
       cart.clear();
+      if (r.pay_online && f.payment_method === 'card' && !viaWhatsapp) {
+        // Straight to Bank of Maldives' secure card page. If that fails, the
+        // order page below still has a "Pay by card" button to retry.
+        try {
+          const { url } = await shopApi.payOrder(r.token);
+          window.location.assign(url);
+          return;
+        } catch {
+          /* fall through to the order page */
+        }
+      }
       nav(`/order/${r.token}`, { replace: true, state: { fresh: true, wa } });
     } catch (err) {
       setError(err.message);
@@ -75,7 +86,7 @@ export function Checkout() {
   const methods = [
     ...(settings.has_bank_details ? [['bank_transfer', 'Bank transfer', 'We show our account details after you order. We dispatch once payment is received.']] : []),
     ['purchase_order', 'Purchase order (organisations)', 'For schools and government offices: we deliver once we receive your purchase order.'],
-    ...(settings.card_enabled ? [['card', 'Card', 'We send you a secure payment link to pay by card.']] : []),
+    ...(settings.card_enabled ? [['card', 'Card', settings.card_online ? 'Pay now by Visa or Mastercard on Bank of Maldives\' secure page.' : 'We send you a secure payment link to pay by card.']] : []),
   ];
 
   return (
@@ -174,7 +185,7 @@ export function OrderPage() {
   const payNote = {
     purchase_order: 'We deliver once we receive your purchase order. Please send it to us quoting your order number.',
     bank_transfer: 'Please transfer the total to the account below and send us the slip, quoting your order number.',
-    card: o.payment_link ? 'Pay securely by card using the button below.' : 'We will send you a secure card payment link shortly.',
+    card: o.pay_online || o.payment_link ? 'Pay securely by card using the button below.' : 'We will send you a secure card payment link shortly.',
   }[o.payment_method];
 
   return (
@@ -213,7 +224,8 @@ export function OrderPage() {
         <div className="rounded-2xl bg-[#F6F1E9] p-4 text-sm text-slate-700">
           <div className="font-bold text-[#0B1B3A]">Payment · {o.payment_status === 'paid' ? 'Paid' : 'Not paid yet'}</div>
           <p className="mt-1">{payNote}</p>
-          {o.payment_link && o.payment_status !== 'paid' && (
+          {o.pay_online && o.payment_status !== 'paid' && <PayNow token={token} />}
+          {!o.pay_online && o.payment_link && o.payment_status !== 'paid' && (
             <a href={o.payment_link} target="_blank" rel="noreferrer" className="mt-3 inline-block rounded-xl px-6 py-3 font-display text-sm font-extrabold text-white" style={{ background: EMBER }}>Pay by card →</a>
           )}
           {o.bank_details && <pre className="mt-3 whitespace-pre-wrap rounded-xl bg-white p-3 font-sans text-sm text-slate-800">{o.bank_details}</pre>}
@@ -223,6 +235,84 @@ export function OrderPage() {
           {sentWa && <a href={sentWa} target="_blank" rel="noreferrer" className="rounded-xl bg-emerald-600 px-5 py-3 font-display text-sm font-extrabold text-white">Send this order on WhatsApp</a>}
           {wa && <a href={wa} target="_blank" rel="noreferrer" className="rounded-xl border border-emerald-600 px-5 py-3 font-display text-sm font-extrabold text-emerald-700">Message us on WhatsApp</a>}
         </div>
+      </div>
+    </div>
+  );
+}
+
+function PayNow({ token }) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  async function go() {
+    setBusy(true);
+    setErr('');
+    try {
+      const { url } = await shopApi.payOrder(token);
+      window.location.assign(url);
+    } catch (e) {
+      setErr(e.message);
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="mt-3">
+      <button onClick={go} disabled={busy} className="rounded-xl px-6 py-3 font-display text-sm font-extrabold text-white disabled:opacity-60" style={{ background: EMBER }}>
+        {busy ? 'Opening secure page…' : 'Pay by card →'}
+      </button>
+      <p className="mt-2 text-xs text-slate-500">Visa or Mastercard, on Bank of Maldives' secure page. We never see your card details.</p>
+      {err && <p className="mt-2 text-sm font-semibold text-red-600">{err}</p>}
+    </div>
+  );
+}
+
+// Where the customer lands after Bank of Maldives' card page.
+export function PayReturn() {
+  const [params] = useSearchParams();
+  const p = params.get('p') || '';
+  const [r, setR] = useState(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    if (!p) return undefined;
+    let timer;
+    let cancelled = false;
+    let tries = 0;
+    const check = () =>
+      shopApi
+        .payReturn(p)
+        .then((res) => {
+          if (cancelled) return;
+          setR(res);
+          tries += 1;
+          if (!res.paid && !res.failed && tries < 6) timer = setTimeout(check, 3000);
+        })
+        .catch((e) => !cancelled && setError(e.message));
+    check();
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [p]);
+  let title = 'Checking your payment…';
+  let text = 'Please wait a moment.';
+  if (!p || error) {
+    title = 'We could not find this payment';
+    text = error || 'This link is not valid.';
+  } else if (r?.paid) {
+    title = 'Payment received';
+    text = 'Thank you! We will confirm your order and arrange delivery.';
+  } else if (r?.failed) {
+    title = 'The payment did not go through';
+    text = 'Nothing was charged. You can open your order and try again.';
+  } else if (r) {
+    title = 'Still waiting for the bank';
+    text = 'If you completed the payment it can take a minute to confirm. This page updates by itself.';
+  }
+  return (
+    <div className="mx-auto max-w-lg px-4 py-20 text-center">
+      <div className="rounded-3xl bg-white p-8 shadow-sm">
+        <h1 className="font-display text-2xl font-extrabold text-[#0B1B3A]">{title}</h1>
+        <p className="mt-3 text-sm text-slate-600">{text}</p>
+        {r?.link && r.link !== '/' && <Link to={r.link} className="mt-6 inline-block rounded-xl bg-[#0B1B3A] px-6 py-3 font-display text-sm font-extrabold text-white">View my order</Link>}
       </div>
     </div>
   );

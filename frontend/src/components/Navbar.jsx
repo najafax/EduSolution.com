@@ -58,7 +58,7 @@ export default function Navbar() {
   // this shared Navbar — but they're meant for an external client with no
   // account, so the "Log in" button there is just noise (or worse, an
   // invitation to poke at staff-only auth) rather than a useful action.
-  const isPublicDocLink = location.pathname.startsWith('/q/') || location.pathname.startsWith('/i/');
+  const isPublicDocLink = location.pathname.startsWith('/q/') || location.pathname.startsWith('/i/') || location.pathname.startsWith('/pay/');
 
   // Swiping in from the left edge of the screen opens the nav drawer
   // instead of triggering the phone's own "swipe back" navigation gesture

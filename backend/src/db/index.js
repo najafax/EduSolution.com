@@ -1670,6 +1670,31 @@ const shopOrderColumns = new Set(db.prepare('PRAGMA table_info(shop_orders)').al
 if (!shopOrderColumns.has('payment_link')) {
   db.exec(`ALTER TABLE shop_orders ADD COLUMN payment_link TEXT NOT NULL DEFAULT '';`);
 }
+// Card payments through Bank of Maldives Connect (lib/bml.js, lib/cardPayments.js).
+// One row per attempt to pay an invoice or a shop order by card. `token` is what
+// the customer's return URL carries; `bml_id` is BML's transaction id. `settled`
+// flips to 1 exactly once, when BML confirms the money — that is what makes the
+// webhook and the customer's return both safe to run for the same payment.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS card_payments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    token TEXT NOT NULL UNIQUE,
+    kind TEXT NOT NULL CHECK (kind IN ('invoice', 'shop_order')),
+    entity_id INTEGER NOT NULL,
+    amount REAL NOT NULL,
+    currency TEXT NOT NULL DEFAULT 'MVR',
+    bml_id TEXT,
+    url TEXT NOT NULL DEFAULT '',
+    state TEXT NOT NULL DEFAULT 'CREATED',
+    settled INTEGER NOT NULL DEFAULT 0,
+    payment_id INTEGER,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    settled_at TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_card_payments_bml ON card_payments(bml_id);
+  CREATE INDEX IF NOT EXISTS idx_card_payments_entity ON card_payments(kind, entity_id);
+`);
+
 // The activity log was removed; drop its table (and indexes) from older databases.
 db.exec('DROP TABLE IF EXISTS activity_log');
 

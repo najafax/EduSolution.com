@@ -28,6 +28,7 @@ const ForgotPassword = lazy(() => import('./pages/ForgotPassword'));
 const ResetPassword = lazy(() => import('./pages/ResetPassword'));
 const PublicQuote = lazy(() => import('./pages/PublicQuote'));
 const PublicInvoice = lazy(() => import('./pages/PublicInvoice'));
+const PayReturn = lazy(() => import('./pages/PayReturn'));
 const Dashboard = lazy(() => import('./pages/Dashboard'));
 const Finance = lazy(() => import('./pages/finance/Finance'));
 const More = lazy(() => import('./pages/More'));
@@ -186,6 +187,7 @@ export default function App() {
                 <Route path="/reset-password" element={<ResetPassword />} />
                 <Route path="/q/:token" element={<PublicQuote />} />
                 <Route path="/i/:token" element={<PublicInvoice />} />
+                <Route path="/pay/return" element={<PayReturn />} />
                 <Route path="/portal/*" element={<PortalApp />} />
                 <Route path="/dashboard" element={<Protected><Dashboard /></Protected>} />
                 <Route path="/more" element={<Protected><More /></Protected>} />
