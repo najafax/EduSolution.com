@@ -20,7 +20,10 @@ const MODES = {
 const field =
   'mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-base focus:border-lagoon-500 focus:outline-none dark:border-slate-600 dark:bg-slate-900 dark:text-white';
 
-export default function ComposeModal({ open, onClose, mode = 'compose', original, signature = '', token, onSent }) {
+// The form itself, shared by the pop-up (ComposeModal below) and the inline
+// reply editor under an open message (inline: true). It initialises when it
+// mounts, so the owner mounts it only while it should be showing.
+export function ComposeForm({ onClose, mode = 'compose', original, signature = '', token, onSent, inline = false }) {
   const [to, setTo] = useState('');
   const [cc, setCc] = useState('');
   const [bcc, setBcc] = useState('');
@@ -40,7 +43,6 @@ export default function ComposeModal({ open, onClose, mode = 'compose', original
   const docKey = (d) => `${d.type}:${d.id}:${d.payment_id || ''}`;
 
   useEffect(() => {
-    if (!open) return;
     const base = (original && original.subject.trim()) || '(no subject)';
     let nextTo = '';
     let nextCc = '';
@@ -73,12 +75,16 @@ export default function ComposeModal({ open, onClose, mode = 'compose', original
       }
     }, 50);
     return () => clearTimeout(t);
-  }, [open, mode, original, signature]);
+    // Keyed on the message id, not the object: a refreshed copy of the same
+    // message (assign, status change) must not wipe what is being typed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, original && original.id, signature]);
 
   useEffect(() => {
-    if (!open || !isReply || !original) return;
+    if (!isReply || !original) return;
     api.inbox.suggestions(original.id, token).then((r) => setDocOptions(r.documents || [])).catch(() => {});
-  }, [open, isReply, original, token]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isReply, original && original.id, token]);
 
   async function suggestReply() {
     setError('');
@@ -160,7 +166,7 @@ export default function ComposeModal({ open, onClose, mode = 'compose', original
   const originalAttachmentCount = original && original.attachments ? original.attachments.length : 0;
 
   return (
-    <Modal open={open} onClose={sending ? undefined : onClose} title={copy.title} maxWidthClass="max-w-2xl">
+    <>
       <form onSubmit={handleSubmit} className="space-y-3">
         <div>
           <div className="flex items-center justify-between">
@@ -169,7 +175,7 @@ export default function ComposeModal({ open, onClose, mode = 'compose', original
             </label>
             {!showCc && (
               <button type="button" onClick={() => setShowCc(true)} className="text-sm font-medium text-lagoon-700 hover:underline dark:text-lagoon-300">
-                Cc / Bcc
+                {inline ? 'Cc / Bcc / Subject' : 'Cc / Bcc'}
               </button>
             )}
           </div>
@@ -200,12 +206,14 @@ export default function ComposeModal({ open, onClose, mode = 'compose', original
           </>
         )}
 
+        {(!inline || showCc) && (
         <div>
           <label htmlFor="mail-subject" className="text-sm font-medium text-slate-700 dark:text-slate-300">
             Subject
           </label>
           <input id="mail-subject" value={subject} onChange={(e) => setSubject(e.target.value)} className={field} />
         </div>
+        )}
 
         <div>
           <div className="flex items-center justify-between">
@@ -223,11 +231,11 @@ export default function ComposeModal({ open, onClose, mode = 'compose', original
               </button>
             )}
           </div>
-          <textarea id="mail-message" ref={messageRef} value={message} onChange={(e) => setMessage(e.target.value)} rows={9} className={`${field} rounded-2xl`} />
-          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+          <textarea id="mail-message" ref={messageRef} value={message} onChange={(e) => setMessage(e.target.value)} rows={inline ? 4 : 9} className={`${field} rounded-2xl`} />
+          {!inline && <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
             Sent from info@edusolutionsmv.com. Replies come back to this Inbox.
             {(mode === 'reply' || mode === 'replyAll') && ' The original message is quoted below your text.'}
-          </p>
+          </p>}
         </div>
 
         {isReply && docOptions.length > 0 && (
@@ -289,14 +297,14 @@ export default function ComposeModal({ open, onClose, mode = 'compose', original
 
         {error && <p className="text-sm text-red-600 dark:text-red-400">{error}</p>}
 
-        <div className="flex justify-end gap-2 pt-1">
+        <div className={`flex justify-end gap-2 pt-1 ${inline ? 'sticky bottom-0 -mx-4 bg-white px-4 py-2 dark:bg-slate-900' : ''}`}>
           <button
             type="button"
             onClick={onClose}
             disabled={sending}
             className="min-h-11 rounded-xl border border-slate-300 px-4 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-800"
           >
-            Cancel
+            {inline ? 'Discard' : 'Cancel'}
           </button>
           <button
             type="submit"
@@ -308,6 +316,15 @@ export default function ComposeModal({ open, onClose, mode = 'compose', original
           </button>
         </div>
       </form>
+    </>
+  );
+}
+
+export default function ComposeModal({ open, onClose, mode = 'compose', ...rest }) {
+  const copy = MODES[mode] || MODES.compose;
+  return (
+    <Modal open={open} onClose={onClose} title={copy.title} maxWidthClass="max-w-2xl">
+      {open && <ComposeForm mode={mode} onClose={onClose} {...rest} />}
     </Modal>
   );
 }

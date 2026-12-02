@@ -432,7 +432,10 @@ export const api = {
   },
 
   inbox: {
-    list: (token, { status, q, page } = {}) => request(`/inbox${qs({ status, q, page })}`, { token }),
+    list: (token, { status, q, page, assignee, workflow } = {}) => request(`/inbox${qs({ status, q, page, assignee, workflow })}`, { token }),
+    assignees: (token) => request('/inbox/assignees', { token }),
+    assign: (id, userId, token) => request(`/inbox/${id}/assign`, { method: 'POST', body: { user_id: userId || null }, token }),
+    setWorkflow: (id, workflow, token) => request(`/inbox/${id}/workflow`, { method: 'POST', body: { workflow }, token }),
     unreadCount: (token) => request('/inbox/unread-count', { token }),
     get: (id, token) => request(`/inbox/${id}`, { token }),
     setRead: (id, read, token) => request(`/inbox/${id}/read`, { method: 'POST', body: { read }, token }),

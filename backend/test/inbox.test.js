@@ -215,3 +215,35 @@ test('webhook is closed when no secret is configured', async () => {
   const res = await fetch(`${srv.base}/webhooks/resend`, { method: 'POST', body: '{}' });
   assert.ok([401, 503].includes(res.status));
 });
+
+test('assign and status: validation, filters, and clearing', async () => {
+  assert.equal(await post({ email_id: 'wf_1', from: 'X <x@school.mv>', to: ['info@edusolutionsmv.com'], subject: 'Need help', created_at: '2026-11-26T08:30:00.000Z' }), 200);
+  const api = (method, path, body) => srv.api(method, `/inbox${path}`, body, boss);
+  const id = (await api('GET', '/?q=Need%20help')).data.messages[0].id;
+  const me = (await srv.api('GET', '/auth/me', null, boss)).data.user.id;
+
+  const people = await api('GET', '/assignees');
+  assert.ok(people.data.assignees.some((a) => a.id === me));
+
+  assert.equal((await api('POST', `/${id}/assign`, { user_id: 999999 })).status, 400);
+  assert.equal((await api('POST', `/${id}/workflow`, { workflow: 'bogus' })).status, 400);
+  assert.equal((await api('POST', '/999999/assign', { user_id: me })).status, 404);
+
+  let list = await api('GET', '/?assignee=none');
+  assert.ok(list.data.messages.some((m) => m.id === id));
+  assert.ok(list.data.unassigned >= 1);
+
+  const assigned = await api('POST', `/${id}/assign`, { user_id: me });
+  assert.equal(assigned.data.message.assigned_to_user_id, me);
+  assert.ok(assigned.data.message.assigned_to_name);
+  list = await api('GET', '/?assignee=me');
+  assert.ok(list.data.messages.some((m) => m.id === id));
+  assert.ok(list.data.mine >= 1);
+
+  await api('POST', `/${id}/workflow`, { workflow: 'waiting_client' });
+  assert.ok((await api('GET', '/?workflow=waiting_client')).data.messages.some((m) => m.id === id));
+  assert.ok(!(await api('GET', '/?workflow=resolved')).data.messages.some((m) => m.id === id));
+
+  const cleared = await api('POST', `/${id}/assign`, { user_id: null });
+  assert.equal(cleared.data.message.assigned_to_user_id, null);
+});

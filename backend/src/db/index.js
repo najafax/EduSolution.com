@@ -1174,6 +1174,10 @@ for (const [name, ddl] of [
   ['trashed_at', 'TEXT'],
   ['cc_emails', "TEXT NOT NULL DEFAULT ''"],
   ['references_hdr', "TEXT NOT NULL DEFAULT ''"],
+  // Shared-inbox workflow: who owns a conversation, and where it stands
+  // (open | waiting_client | resolved). inbound_emails already holds real mail.
+  ['assigned_to_user_id', 'INTEGER'],
+  ['workflow', "TEXT NOT NULL DEFAULT 'open'"],
 ]) {
   if (!inboundColumns.has(name)) db.exec(`ALTER TABLE inbound_emails ADD COLUMN ${name} ${ddl};`);
 }

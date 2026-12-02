@@ -6,7 +6,7 @@ import SearchInput from '../../components/SearchInput';
 import SearchableSelect from '../../components/SearchableSelect';
 import Pagination from '../../components/Pagination';
 import EmptyState from '../../components/EmptyState';
-import ComposeModal from '../../components/inbox/ComposeModal';
+import ComposeModal, { ComposeForm } from '../../components/inbox/ComposeModal';
 import SignatureModal from '../../components/inbox/SignatureModal';
 import EmailLinks from '../../components/inbox/EmailLinks';
 import PageMenu from '../../components/PageMenu';
@@ -33,6 +33,15 @@ const EMPTY_TEXT = {
   spam: 'No spam.',
   trash: 'Trash is empty. Messages here are removed for good after 30 days.',
 };
+
+// Filter chips that the server applies (the rest are done on the loaded page).
+const FILTER_PARAMS = {
+  mine: { assignee: 'me' },
+  none: { assignee: 'none' },
+  waiting: { workflow: 'waiting_client' },
+  resolved: { workflow: 'resolved' },
+};
+const WORKFLOW_LABEL = { open: 'Open', waiting_client: 'Waiting on client', resolved: 'Resolved' };
 
 const actionBtn =
   'min-h-9 rounded-full border border-slate-300 px-3 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60 dark:border-slate-600 dark:text-slate-300 dark:hover:bg-slate-800';
@@ -68,6 +77,8 @@ export default function Inbox() {
 
   const isSent = status === 'sent';
   const [filter, setFilter] = useState('all');
+  const [assignees, setAssignees] = useState([]);
+  const [inline, setInline] = useState(null); // { mode: 'reply' | 'replyAll' } while the inline reply editor is open
   const [statement, setStatement] = useState(null);
 
   // Gmail sync status, and links from other pages (/inbox?open=in:12 or out:7).
@@ -84,7 +95,7 @@ export default function Inbox() {
   const load = useCallback(() => {
     const req = isSent
       ? api.inbox.sentList(token, { q: debouncedSearch, page })
-      : api.inbox.list(token, { status, q: debouncedSearch, page });
+      : api.inbox.list(token, { status, q: debouncedSearch, page, ...FILTER_PARAMS[filter] });
     return req
       .then((d) => {
         setData(d);
@@ -92,13 +103,20 @@ export default function Inbox() {
       })
       .catch((err) => setError(err.message))
       .finally(() => setLoading(false));
-  }, [token, status, isSent, debouncedSearch, page]);
+  }, [token, status, isSent, debouncedSearch, page, filter]);
 
   useEffect(() => {
     if (canView) load();
   }, [canView, load]);
 
-  useEffect(() => setPage(1), [status, debouncedSearch]);
+  useEffect(() => setPage(1), [status, debouncedSearch, filter]);
+
+  // The inline editor belongs to one open message.
+  useEffect(() => setInline(null), [selectedId, status]);
+
+  useEffect(() => {
+    if (canManage) api.inbox.assignees(token).then((r) => setAssignees(r.assignees || [])).catch(() => {});
+  }, [canManage, token]);
 
   // Switching folder closes whatever was open (it may not exist in the new one).
   useEffect(() => {
@@ -203,6 +221,16 @@ export default function Inbox() {
     load();
   }
 
+  async function changeAssignee(value) {
+    const res = await run(() => api.inbox.assign(detail.id, value ? Number(value) : null, token), value ? 'Assigned.' : 'Unassigned.');
+    if (res) applyUpdate(res.message);
+  }
+
+  async function changeWorkflow(value) {
+    const res = await run(() => api.inbox.setWorkflow(detail.id, value, token));
+    if (res) applyUpdate(res.message);
+  }
+
   async function toggleRead() {
     const res = await run(() => api.inbox.setRead(detail.id, !detail.is_read, token));
     if (res) applyUpdate(res.message);
@@ -270,6 +298,7 @@ export default function Inbox() {
   function handleSent(mode) {
     toast(mode === 'forward' ? 'Message forwarded.' : mode === 'compose' ? 'Message sent.' : 'Reply sent.', { type: 'success' });
     load();
+    setInline(null);
     if (detail && !isSent && (mode === 'reply' || mode === 'replyAll')) {
       api.inbox.get(detail.id, token).then((r) => setDetail(r.message)).catch(() => {});
       api.inbox.thread(detail.id, token).then((r) => setThread(r.items || [])).catch(() => {});
@@ -311,12 +340,12 @@ export default function Inbox() {
   const FILTERS = [
     ['all', 'All'],
     ['unread', 'Unread'],
-    ['linked', 'Linked to a client'],
-    ['attach', 'Attachments'],
+    ['mine', data && data.mine > 0 ? `Mine (${data.mine})` : 'Mine'],
+    ['none', data && data.unassigned > 0 ? `Unassigned (${data.unassigned})` : 'Unassigned'],
+    ['waiting', 'Waiting on client'],
+    ['resolved', 'Resolved'],
   ];
-  const shown = messages.filter(
-    (m) => filter === 'all' || (filter === 'unread' && !m.is_read) || (filter === 'linked' && m.client_name) || (filter === 'attach' && m.attachment_count > 0),
-  );
+  const shown = messages.filter((m) => filter !== 'unread' || !m.is_read);
 
   const iconBtn =
     'grid h-9 w-9 place-items-center rounded-xl text-slate-500 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-50 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white';
@@ -466,7 +495,7 @@ export default function Inbox() {
               <StatusFilterChips options={FOLDERS.map((f) => ({ value: f.value, label: f.count > 0 ? `${f.label} (${f.count})` : f.label }))} value={status} onChange={setStatus} />
             </div>
             <SearchInput value={search} onChange={setSearch} placeholder="Search mail or clients" />
-            <div className="flex gap-1.5 overflow-x-auto">
+            {!isSent && <div className="flex gap-1.5 overflow-x-auto">
               {FILTERS.map(([k, l]) => (
                 <button
                   key={k}
@@ -480,7 +509,7 @@ export default function Inbox() {
                   {l}
                 </button>
               ))}
-            </div>
+            </div>}
           </div>
           {status === 'trash' && canManage && data && data.total > 0 && (
             <div className="mx-3.5 mb-2 flex items-center justify-between rounded-xl bg-slate-100 px-3 py-2 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300">
@@ -527,8 +556,11 @@ export default function Inbox() {
                         <span className="text-xs tabular-nums text-slate-500 dark:text-slate-400">{when(when0, { short: true })}</span>
                         <span className={`col-span-2 truncate text-sm ${read ? 'text-slate-600 dark:text-slate-400' : 'font-semibold text-slate-800 dark:text-slate-200'}`}>{m.subject || '(no subject)'}</span>
                         <span className="col-span-2 truncate text-[13px] text-slate-500 dark:text-slate-400">{(m.snippet || '').replace(/\s+/g, ' ')}</span>
-                        {(m.client_name || m.attachment_count > 0 || m.replied_at || (isSent && autoLabel(m.kind))) && (
+                        {(m.client_name || m.attachment_count > 0 || m.replied_at || m.assigned_to_name || (!isSent && m.workflow && m.workflow !== 'open') || (isSent && autoLabel(m.kind))) && (
                           <span className="col-span-2 mt-1 flex flex-wrap items-center gap-1.5">
+                            {!isSent && m.workflow === 'waiting_client' && <span className="rounded-full bg-amber-50 px-2 py-px text-[11px] font-semibold text-amber-800 dark:bg-amber-950 dark:text-amber-300">Waiting on client</span>}
+                            {!isSent && m.workflow === 'resolved' && <span className="rounded-full bg-emerald-50 px-2 py-px text-[11px] font-semibold text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">Resolved</span>}
+                            {!isSent && m.assigned_to_name && <span className="rounded-full bg-slate-100 px-2 py-px text-[11px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">{m.assigned_to_name}</span>}
                             {m.client_name && <span className="rounded-full bg-lagoon-50 px-2 py-px text-[11px] font-semibold text-lagoon-700 dark:bg-lagoon-950 dark:text-lagoon-300">{m.client_name}</span>}
                             {isSent && autoLabel(m.kind) && <span className="rounded-full bg-slate-100 px-2 py-px text-[11px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">{autoLabel(m.kind)}</span>}
                             {m.attachment_count > 0 && (
@@ -643,6 +675,44 @@ export default function Inbox() {
                     </button>
                   </div>
                 )}
+                {!isSent && (
+                  <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+                    <label className="flex items-center gap-2 text-slate-500 dark:text-slate-400">
+                      Assigned to
+                      <select
+                        value={detail.assigned_to_user_id || ''}
+                        onChange={(e) => changeAssignee(e.target.value)}
+                        disabled={!canManage}
+                        className="min-h-9 rounded-xl border border-slate-300 bg-white px-2 text-sm font-medium text-slate-900 disabled:opacity-70 dark:border-slate-600 dark:bg-slate-900 dark:text-white"
+                      >
+                        <option value="">Nobody</option>
+                        {assignees.map((a) => (
+                          <option key={a.id} value={a.id}>
+                            {a.name}
+                          </option>
+                        ))}
+                        {detail.assigned_to_user_id && !assignees.some((a) => a.id === detail.assigned_to_user_id) && (
+                          <option value={detail.assigned_to_user_id}>{detail.assigned_to_name}</option>
+                        )}
+                      </select>
+                    </label>
+                    <label className="flex items-center gap-2 text-slate-500 dark:text-slate-400">
+                      Status
+                      <select
+                        value={detail.workflow || 'open'}
+                        onChange={(e) => changeWorkflow(e.target.value)}
+                        disabled={!canManage}
+                        className="min-h-9 rounded-xl border border-slate-300 bg-white px-2 text-sm font-medium text-slate-900 disabled:opacity-70 dark:border-slate-600 dark:bg-slate-900 dark:text-white"
+                      >
+                        {Object.entries(WORKFLOW_LABEL).map(([v, l]) => (
+                          <option key={v} value={v}>
+                            {l}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                )}
                 <EmailLinks direction={isSent ? 'out' : 'in'} id={detail.id} token={token} canManage={canManage} />
 
                 <hr className="my-5 border-slate-100 dark:border-slate-800" />
@@ -704,25 +774,37 @@ export default function Inbox() {
                 )}
               </div>
 
-              {/* reply bar: the full editor (attachments, documents, suggested reply) opens in the compose window */}
+              {/* reply: a bar that opens the editor right here; Forward and New message use the pop-up */}
               {canManage && !isSent && detail.from_email && (
-                <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 px-4 py-3 dark:border-slate-800">
-                  <button
-                    type="button"
-                    onClick={() => setCompose({ mode: 'reply', original: detail })}
-                    className="min-h-10 min-w-0 flex-1 truncate rounded-xl bg-slate-100 px-4 text-left text-sm text-slate-500 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:hover:bg-slate-700"
-                  >
-                    Reply to {senderLabel(detail)}…
-                  </button>
-                  {detail.reply_all_cc.length > 0 && (
-                    <button type="button" onClick={() => setCompose({ mode: 'replyAll', original: detail })} className={actionBtn}>
-                      Reply all
+                inline ? (
+                  <div className="max-h-[45%] overflow-y-auto border-t border-slate-100 px-4 py-3 dark:border-slate-800">
+                    <div className="mb-2 flex items-center justify-between text-sm">
+                      <span className="font-semibold text-slate-900 dark:text-white">{inline.mode === 'replyAll' ? 'Reply to all' : 'Reply'}</span>
+                      <button type="button" onClick={() => setCompose({ mode: inline.mode, original: detail }) || setInline(null)} className="text-xs font-medium text-lagoon-700 hover:underline dark:text-lagoon-300">
+                        Open in a window
+                      </button>
+                    </div>
+                    <ComposeForm key={`${detail.id}-${inline.mode}`} mode={inline.mode} original={detail} signature={signature} token={token} inline onClose={() => setInline(null)} onSent={handleSent} />
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 px-4 py-3 dark:border-slate-800">
+                    <button
+                      type="button"
+                      onClick={() => setInline({ mode: 'reply' })}
+                      className="min-h-10 min-w-0 flex-1 truncate rounded-xl bg-slate-100 px-4 text-left text-sm text-slate-500 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:hover:bg-slate-700"
+                    >
+                      Reply to {senderLabel(detail)}…
                     </button>
-                  )}
-                  <button type="button" onClick={() => setCompose({ mode: 'reply', original: detail })} className={primaryBtn}>
-                    Reply
-                  </button>
-                </div>
+                    {detail.reply_all_cc.length > 0 && (
+                      <button type="button" onClick={() => setInline({ mode: 'replyAll' })} className={actionBtn}>
+                        Reply all
+                      </button>
+                    )}
+                    <button type="button" onClick={() => setInline({ mode: 'reply' })} className={primaryBtn}>
+                      Reply
+                    </button>
+                  </div>
+                )
               )}
             </>
           )}

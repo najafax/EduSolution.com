@@ -23,6 +23,7 @@ const view = requirePermission('email_center', 'view');
 const manage = requirePermission('email_center', 'manage');
 
 const PAGE_SIZE = 30;
+const WORKFLOWS = ['open', 'waiting_client', 'resolved'];
 const SIGNATURE_MAX = 2000;
 
 function parseAttachments(value) {
@@ -60,6 +61,14 @@ function sendFailure(res, err) {
 
 router.get('/unread-count', view, (req, res) => {
   res.json({ count: unreadCount() });
+});
+
+// Staff a message can be assigned to: active accounts that can open the Inbox.
+router.get('/assignees', view, (req, res) => {
+  const users = db.prepare('SELECT id, name, email, role, restricted FROM users WHERE active = 1 ORDER BY name COLLATE NOCASE').all();
+  res.json({
+    assignees: users.filter((u) => hasPermission(u, 'email_center', 'view')).map((u) => ({ id: u.id, name: u.name })),
+  });
 });
 
 // ---- signature (per staff member) -----------------------------------------
@@ -301,6 +310,19 @@ router.get('/', view, (req, res) => {
 
   const where = [FOLDERS[status]];
   const params = [];
+  const assignee = String(req.query.assignee || '');
+  if (assignee === 'me') {
+    where.push('m.assigned_to_user_id = ?');
+    params.push(req.user.id);
+  } else if (assignee === 'none') where.push('m.assigned_to_user_id IS NULL');
+  else if (/^\d+$/.test(assignee)) {
+    where.push('m.assigned_to_user_id = ?');
+    params.push(Number(assignee));
+  }
+  if (WORKFLOWS.includes(req.query.workflow)) {
+    where.push('m.workflow = ?');
+    params.push(req.query.workflow);
+  }
   if (q) {
     const like = `%${q}%`;
     where.push('(m.from_email LIKE ? OR m.from_name LIKE ? OR m.subject LIKE ? OR m.text_body LIKE ? OR c.name LIKE ?)');
@@ -315,8 +337,10 @@ router.get('/', view, (req, res) => {
     .prepare(
       `SELECT m.id, m.from_email, m.from_name, m.subject, substr(m.text_body, 1, 160) AS snippet,
               m.is_read, m.archived, m.received_at, m.replied_at, m.client_id, c.name AS client_name,
+              m.workflow, m.assigned_to_user_id, u.name AS assigned_to_name,
               json_array_length(m.attachments) AS attachment_count
          FROM inbound_emails m LEFT JOIN clients c ON c.id = m.client_id
+         LEFT JOIN users u ON u.id = m.assigned_to_user_id
          ${clause}
         ORDER BY m.received_at DESC, m.id DESC
         LIMIT ? OFFSET ?`,
@@ -330,6 +354,12 @@ router.get('/', view, (req, res) => {
     total,
     totalPages: Math.max(1, Math.ceil(total / PAGE_SIZE)),
     unread: unreadCount(),
+    mine: db
+      .prepare(`SELECT COUNT(*) AS n FROM inbound_emails m WHERE ${FOLDERS.inbox} AND m.assigned_to_user_id = ? AND m.workflow != 'resolved'`)
+      .get(req.user.id).n,
+    unassigned: db
+      .prepare(`SELECT COUNT(*) AS n FROM inbound_emails m WHERE ${FOLDERS.inbox} AND m.assigned_to_user_id IS NULL AND m.workflow != 'resolved'`)
+      .get().n,
     ...counts(),
   });
 });
@@ -337,8 +367,9 @@ router.get('/', view, (req, res) => {
 function getMessage(id) {
   const row = db
     .prepare(
-      `SELECT m.*, c.name AS client_name FROM inbound_emails m
-         LEFT JOIN clients c ON c.id = m.client_id WHERE m.id = ?`,
+      `SELECT m.*, c.name AS client_name, u.name AS assigned_to_name FROM inbound_emails m
+         LEFT JOIN clients c ON c.id = m.client_id
+         LEFT JOIN users u ON u.id = m.assigned_to_user_id WHERE m.id = ?`,
     )
     .get(id);
   if (!row) return null;
@@ -472,6 +503,30 @@ router.post('/:id/reload', manage, async (req, res) => {
   res.json({ message: getMessage(exists.id) });
 });
 
+// Owner of a conversation. null clears it. Only someone who can open the
+// Inbox can be given a message.
+router.post('/:id/assign', manage, (req, res) => {
+  const raw = req.body && req.body.user_id;
+  const userId = raw === null || raw === undefined || raw === '' ? null : Number(raw);
+  if (userId !== null) {
+    const u = db.prepare('SELECT id, role, restricted, active FROM users WHERE id = ?').get(userId);
+    if (!u || !u.active) return res.status(400).json({ error: 'That user is not available' });
+    if (!hasPermission(u, 'email_center', 'view')) return res.status(400).json({ error: 'That user cannot open the Inbox' });
+  }
+  const info = db.prepare('UPDATE inbound_emails SET assigned_to_user_id = ? WHERE id = ?').run(userId, req.params.id);
+  if (!info.changes) return res.status(404).json({ error: 'Message not found' });
+  res.json({ message: getMessage(req.params.id) });
+});
+
+// Where the conversation stands: open, waiting on the client, or resolved.
+router.post('/:id/workflow', manage, (req, res) => {
+  const workflow = req.body && req.body.workflow;
+  if (!WORKFLOWS.includes(workflow)) return res.status(400).json({ error: 'Status must be open, waiting_client or resolved' });
+  const info = db.prepare('UPDATE inbound_emails SET workflow = ? WHERE id = ?').run(workflow, req.params.id);
+  if (!info.changes) return res.status(404).json({ error: 'Message not found' });
+  res.json({ message: getMessage(req.params.id) });
+});
+
 router.post('/:id/client', manage, (req, res) => {
   const clientId = req.body && req.body.client_id ? Number(req.body.client_id) : null;
   if (clientId && !db.prepare('SELECT id FROM clients WHERE id = ?').get(clientId)) {
@@ -547,10 +602,14 @@ router.post('/:id/reply', manage, async (req, res) => {
     return sendFailure(res, err);
   }
 
-  db.prepare("UPDATE inbound_emails SET replied_at = datetime('now'), replied_by_name = ?, is_read = 1 WHERE id = ?").run(
-    req.user.name,
-    row.id,
-  );
+  // Replying hands the ball to the client (unless already resolved) and gives
+  // an unowned conversation to whoever answered it.
+  db.prepare(
+    `UPDATE inbound_emails SET replied_at = datetime('now'), replied_by_name = ?, is_read = 1,
+            workflow = CASE WHEN workflow = 'resolved' THEN workflow ELSE 'waiting_client' END,
+            assigned_to_user_id = COALESCE(assigned_to_user_id, ?)
+      WHERE id = ?`,
+  ).run(req.user.name, req.user.id, row.id);
   res.json({ message: getMessage(row.id) });
 });
 
