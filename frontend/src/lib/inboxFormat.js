@@ -70,3 +70,37 @@ export function autoLabel(kind) {
   if (!kind || ['compose', 'reply', 'forward'].includes(kind)) return '';
   return AUTO_LABELS[kind] || 'Automatic';
 }
+
+// Avatar colours (light + dark), picked from the sender so one person always
+// gets the same one.
+const AVATARS = [
+  'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300',
+  'bg-violet-100 text-violet-800 dark:bg-violet-950 dark:text-violet-300',
+  'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300',
+  'bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-300',
+  'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300',
+];
+export function avatarClass(key) {
+  let h = 0;
+  for (const c of String(key || '')) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return AVATARS[h % AVATARS.length];
+}
+
+export function initials(name) {
+  const parts = String(name || '?').replace(/^To:\s*/, '').replace(/[<>@].*$/, '').trim().split(/\s+/).filter(Boolean);
+  return ((parts[0] || '?')[0] + (parts.length > 1 ? parts[parts.length - 1][0] : '')).toUpperCase();
+}
+
+// "Today" / "Yesterday" / "Earlier this week" / "Earlier" for list headings,
+// by the Maldives calendar day.
+export function dayGroup(sqlTime) {
+  if (!sqlTime) return 'Earlier';
+  const d = new Date(`${sqlTime.replace(' ', 'T')}Z`);
+  if (Number.isNaN(d.getTime())) return 'Earlier';
+  const day = (x) => x.toLocaleDateString('en-CA', { timeZone: 'Indian/Maldives' });
+  const now = new Date();
+  if (day(d) === day(now)) return 'Today';
+  if (day(d) === day(new Date(now.getTime() - 86400000))) return 'Yesterday';
+  if (now.getTime() - d.getTime() < 7 * 86400000) return 'This week';
+  return 'Earlier';
+}
