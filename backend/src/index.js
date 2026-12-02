@@ -36,6 +36,7 @@ const errorLogRoutes = require('./routes/errorLog');
 const inboxRoutes = require('./routes/inbox');
 const resendWebhook = require('./routes/inboxWebhook');
 const cardPaymentRoutes = require('./routes/cardPayments');
+require('./lib/mailer').setSendRecorder(require('./lib/sentRecorder').recordAutoSent);
 const shopRoutes = require('./routes/shop');
 const shopPublicRoutes = require('./routes/shopPublic');
 const { recordError } = require('./lib/errorLog');

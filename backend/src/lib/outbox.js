@@ -172,6 +172,7 @@ async function sendAndRecord({ kind, addressing, subject, text, extraHtml = '', 
     subject,
     html,
     headers,
+    record: false, // recorded just below, with the typed text and thread links
     attachments: files.map((f) => ({ filename: f.filename, content: f.buffer, contentType: f.contentType })),
   });
 

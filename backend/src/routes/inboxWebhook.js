@@ -39,6 +39,10 @@ module.exports = function resendWebhook(req, res) {
   }
   res.json({ ok: true });
   if (result && result.created) {
-    loadBody(result.row.id).catch((err) => console.error('inbound email body load failed', err.message));
+    // Tell Telegram once the body is loaded (so the notice has a preview), or
+    // anyway if loading failed, so a new message is never missed.
+    loadBody(result.row.id)
+      .catch((err) => console.error('inbound email body load failed', err.message))
+      .finally(() => require('../lib/inboxNotify').notifyIncoming(result.row.id));
   }
 };

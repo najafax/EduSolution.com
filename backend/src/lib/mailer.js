@@ -113,7 +113,7 @@ async function sendViaGmail({ from, to, cc, bcc = [], headers, subject, html, at
 // Optional `cc` / `bcc` (arrays) and `headers` (e.g. In-Reply-To / References,
 // which the Inbox sets so a reply stays in the sender's conversation) are used
 // by the Inbox; every other caller omits them and behaves exactly as before.
-async function sendMail({ to: toRaw, subject, html, attachments, cc: extraCc, bcc: extraBcc, headers }) {
+async function transmit({ to: toRaw, subject, html, attachments, cc: extraCc, bcc: extraBcc, headers }) {
   const list = Array.isArray(toRaw) ? toRaw : splitEmails(toRaw);
   const to = Array.isArray(toRaw) ? list : list.slice(0, 1);
   const cc = [...(Array.isArray(toRaw) ? [] : list.slice(1)), ...(extraCc || [])];
@@ -124,7 +124,7 @@ async function sendMail({ to: toRaw, subject, html, attachments, cc: extraCc, bc
   if (gmailConfigured()) {
     try {
       const gmailId = await sendViaGmail({ from, to, cc, bcc, headers, subject, html, attachments, replyTo });
-      return { gmailId };
+      return { result: { gmailId }, to, cc, bcc };
     } catch (err) {
       // Gmail is the sole sender (no fallback): tell the operator, then let the caller see the failure.
       sendOpsAlert(
@@ -154,7 +154,7 @@ async function sendMail({ to: toRaw, subject, html, attachments, cc: extraCc, bc
       err.code = error.name || 'RESEND_ERROR';
       throw err;
     }
-    return;
+    return { result: undefined, to, cc, bcc };
   }
 
   const t = getTransporter();
@@ -177,6 +177,29 @@ async function sendMail({ to: toRaw, subject, html, attachments, cc: extraCc, bc
     attachments,
     ...(replyTo && { replyTo }),
   });
+  return { result: undefined, to, cc, bcc };
+}
+
+// The app registers a recorder at boot (index.js) so every message that is
+// actually sent also lands in the Inbox's Sent folder, not only the ones typed
+// in the Inbox. It is a hook rather than a require here so the mailer stays free
+// of the database (unit tests load it on its own). Pass `record: false` when the
+// caller records the message itself (lib/outbox.js does).
+let sendRecorder = null;
+function setSendRecorder(fn) {
+  sendRecorder = fn;
+}
+
+async function sendMail(opts) {
+  const sent = await transmit(opts);
+  if (sendRecorder && opts.record !== false) {
+    try {
+      sendRecorder({ ...opts, to: sent.to, cc: sent.cc, bcc: sent.bcc, gmailId: sent.result && sent.result.gmailId });
+    } catch (err) {
+      console.error('could not record sent email:', err.message);
+    }
+  }
+  return sent.result;
 }
 
 const HTML_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -215,4 +238,4 @@ function resetGmailToken() {
   gmailToken = null;
 }
 
-module.exports = { gmailConfigured, gmailAccessToken, resetGmailToken, replyToAddress, sendMail, textToHtml, escapeHtml, isEmailConfigured };
+module.exports = { setSendRecorder, gmailConfigured, gmailAccessToken, resetGmailToken, replyToAddress, sendMail, textToHtml, escapeHtml, isEmailConfigured };

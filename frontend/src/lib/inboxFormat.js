@@ -43,3 +43,30 @@ export function readAttachment(file) {
     reader.readAsDataURL(file);
   });
 }
+
+// Sent-folder label for mail the app sent by itself (anything that is not a
+// message typed in the Inbox). Mirrors the type names in routes/emailCenter.js.
+const AUTO_LABELS = {
+  auto: 'Automatic',
+  quote_send: 'Quote',
+  invoice_send: 'Invoice',
+  invoice_remind: 'Payment reminder',
+  receipt_send: 'Receipt',
+  license_remind: 'Licence reminder',
+  license_renewal_confirm: 'Licence renewal',
+  portal_invite: 'Portal invite',
+  overdue_reminder_soft: 'Overdue reminder',
+  overdue_reminder_firm: 'Overdue reminder',
+  overdue_reminder_final: 'Final notice',
+  overdue_reminder: 'Overdue reminder',
+  license_expiry_alert: 'Licence expiry alert',
+  campaign: 'Campaign',
+  shop_promo: 'Shop sale email',
+  shop_order_payment: 'Shop payment link',
+  shareholder_daily_earnings: 'Daily earnings report',
+};
+
+export function autoLabel(kind) {
+  if (!kind || ['compose', 'reply', 'forward'].includes(kind)) return '';
+  return AUTO_LABELS[kind] || 'Automatic';
+}

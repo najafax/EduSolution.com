@@ -1695,6 +1695,37 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_card_payments_entity ON card_payments(kind, entity_id);
 `);
 
+// One-time: the Inbox's Sent folder now shows every email the app sends (see
+// lib/sentRecorder.js), but earlier automatic emails were only in email_log with
+// no body. Copy them across once so Sent is complete from the start; they show
+// subject, recipient, sender and time, and say their body was not kept.
+db.exec(`CREATE TABLE IF NOT EXISTS app_migrations (name TEXT PRIMARY KEY, done_at TEXT NOT NULL DEFAULT (datetime('now')));`);
+if (!db.prepare("SELECT 1 FROM app_migrations WHERE name = 'sent_from_email_log'").get()) {
+  db.transaction(() => {
+    const rows = db.prepare("SELECT * FROM email_log WHERE type NOT LIKE 'inbox\\_%' ESCAPE '\\' ORDER BY id").all();
+    const ins = db.prepare(
+      `INSERT INTO sent_emails (kind, to_emails, subject, text_body, client_id, sent_by_name, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    );
+    const link = db.prepare("INSERT OR IGNORE INTO email_links (direction, email_id, entity_type, entity_id, method) VALUES ('out', ?, ?, ?, 'app')");
+    const clientExists = db.prepare('SELECT 1 FROM clients WHERE id = ?');
+    for (const r of rows) {
+      const clientId = r.entity_type === 'client' && r.entity_id && clientExists.get(r.entity_id) ? r.entity_id : null;
+      const info = ins.run(
+        r.type,
+        r.to_email,
+        r.subject,
+        'This automatic email was sent before copies of messages were kept, so only its subject and recipient are shown.',
+        clientId,
+        r.sent_by_name || 'Automated',
+        r.created_at,
+      );
+      if (['invoice', 'quote'].includes(r.entity_type) && r.entity_id) link.run(Number(info.lastInsertRowid), r.entity_type, r.entity_id);
+      else if (clientId) link.run(Number(info.lastInsertRowid), 'client', clientId);
+    }
+    db.prepare("INSERT INTO app_migrations (name) VALUES ('sent_from_email_log')").run();
+  })();
+}
 // The activity log was removed; drop its table (and indexes) from older databases.
 db.exec('DROP TABLE IF EXISTS activity_log');
 

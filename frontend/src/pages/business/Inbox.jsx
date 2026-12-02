@@ -16,7 +16,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { useDebouncedValue } from '../../lib/useDebouncedValue';
 import { useConfirm } from '../../lib/useConfirm';
-import { formatSize, senderLabel, when } from '../../lib/inboxFormat';
+import { autoLabel, formatSize, senderLabel, when } from '../../lib/inboxFormat';
 
 // The in-app mailbox for info@edusolutionsmv.com. Resend receives the mail and
 // posts it to the backend (routes/inboxWebhook.js); staff read it here, reply,
@@ -400,6 +400,11 @@ export default function Inbox() {
                               <PaperclipIcon width="13" height="13" /> {m.attachment_count}
                             </span>
                           )}
+                          {isSent && autoLabel(m.kind) && (
+                            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                              {autoLabel(m.kind)}
+                            </span>
+                          )}
                           {isSent && m.sent_by_name && <span className="text-xs text-slate-500 dark:text-slate-400">by {m.sent_by_name}</span>}
                           {m.replied_at && <span className="text-xs text-emerald-700 dark:text-emerald-400">Replied</span>}
                         </div>
@@ -448,6 +453,7 @@ export default function Inbox() {
                   {detail.sent_by_name && ` · sent by ${detail.sent_by_name}`}
                   {detail.kind === 'reply' && ' · reply'}
                   {detail.kind === 'forward' && ' · forwarded'}
+                  {autoLabel(detail.kind) && ` · automatic (${autoLabel(detail.kind)})`}
                 </div>
               </div>
               {detail.client_id && (

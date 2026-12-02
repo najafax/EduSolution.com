@@ -148,10 +148,15 @@ router.get('/for/:type/:entityId', view, (req, res) => {
         .all(type, id)
     : [];
 
+  // The sent copy of an automatic email now exists too; show it once.
+  const sameSent = (a) =>
+    sent.some((m) => m.subject === a.subject && Math.abs(Date.parse(`${a.at}Z`) - Date.parse(`${m.at}Z`)) < 120000);
+  const automaticOnly = automatic.filter((a) => !sameSent(a));
+
   const items = [
     ...inbound.map((m) => ({ direction: 'in', id: m.id, subject: m.subject, snippet: m.snippet, who: m.from_name || m.from_email, at: m.at, method: m.method })),
     ...sent.map((m) => ({ direction: 'out', id: m.id, subject: m.subject, snippet: m.snippet, who: m.sent_by_name || 'Staff', to: m.to_emails, at: m.at, method: m.method })),
-    ...automatic.map((m) => ({ direction: 'auto', id: m.id, subject: m.subject, snippet: '', who: m.sent_by_name || 'Automatic', to: m.to_email, at: m.at, kind: m.type })),
+    ...automaticOnly.map((m) => ({ direction: 'auto', id: m.id, subject: m.subject, snippet: '', who: m.sent_by_name || 'Automatic', to: m.to_email, at: m.at, kind: m.type })),
   ].sort((a, b) => (a.at < b.at ? 1 : -1));
   res.json({ items });
 });
