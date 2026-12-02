@@ -539,3 +539,9 @@ html:not(.dark) body::before {
 @keyframes ad-marquee { to { transform: translateX(-50%); } }
 @keyframes ad-pop { from { opacity: 0; transform: translateY(10px) scale(.92); } to { opacity: 1; transform: none; } }
 @keyframes ad-tick { 0%, 100% { opacity: 1; } 50% { opacity: .55; } }
+
+/* Inbox message drawer slides in from the right. */
+@media (prefers-reduced-motion: no-preference) {
+  .drawer-in { animation: drawer-in 0.2s ease-out; }
+  @keyframes drawer-in { from { transform: translateX(24px); opacity: 0; } to { transform: none; opacity: 1; } }
+}

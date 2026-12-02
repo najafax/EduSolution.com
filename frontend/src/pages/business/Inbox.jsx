@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import PageToolbar from '../../components/PageToolbar';
-import StatusFilterChips from '../../components/StatusFilterChips';
 import SearchInput from '../../components/SearchInput';
 import SearchableSelect from '../../components/SearchableSelect';
 import Pagination from '../../components/Pagination';
@@ -10,13 +9,13 @@ import ComposeModal, { ComposeForm } from '../../components/inbox/ComposeModal';
 import SignatureModal from '../../components/inbox/SignatureModal';
 import EmailLinks from '../../components/inbox/EmailLinks';
 import PageMenu from '../../components/PageMenu';
-import { AlertTriangleIcon, InboxIcon, MailIcon, PaperclipIcon, PencilIcon, PlusIcon, SendIcon, TrashIcon } from '../../components/icons';
+import { AlertTriangleIcon, XIcon, InboxIcon, MailIcon, PaperclipIcon, PencilIcon, PlusIcon, SendIcon, TrashIcon } from '../../components/icons';
 import { api } from '../../lib/api';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { useDebouncedValue } from '../../lib/useDebouncedValue';
 import { useConfirm } from '../../lib/useConfirm';
-import { autoLabel, avatarClass, dayGroup, formatSize, initials, senderLabel, when } from '../../lib/inboxFormat';
+import { autoLabel, avatarClass, formatSize, initials, senderLabel, when } from '../../lib/inboxFormat';
 
 // The in-app mailbox for info@edusolutionsmv.com. Resend receives the mail and
 // posts it to the backend (routes/inboxWebhook.js); staff read it here, reply,
@@ -41,6 +40,10 @@ const FILTER_PARAMS = {
   waiting: { workflow: 'waiting_client' },
   resolved: { workflow: 'resolved' },
 };
+// One row of the message table. Desktop: avatar | from | subject | client | status | assigned | when.
+// Phone: the same cells stack into a small card (see the max-md classes on the row).
+const ROW_GRID =
+  'grid-cols-[36px_minmax(0,1fr)_auto] gap-x-3 gap-y-0.5 md:grid-cols-[36px_170px_minmax(0,1fr)_150px_120px_110px_70px] md:items-center md:gap-y-0';
 const WORKFLOW_LABEL = { open: 'Open', waiting_client: 'Waiting on client', resolved: 'Resolved' };
 
 const actionBtn =
@@ -110,6 +113,16 @@ export default function Inbox() {
   }, [canView, load]);
 
   useEffect(() => setPage(1), [status, debouncedSearch, filter]);
+
+  // Esc closes the open message (not while typing in a field).
+  useEffect(() => {
+    if (!selectedId) return undefined;
+    const onKey = (e) => {
+      if (e.key === 'Escape' && !e.target.closest('input, textarea, select, [role="dialog"]')) closeDetail();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [selectedId]);
 
   // The inline editor belongs to one open message.
   useEffect(() => setInline(null), [selectedId, status]);
@@ -353,7 +366,7 @@ export default function Inbox() {
   function MessageToolbar() {
     return (
       <div className="flex flex-wrap items-center gap-1 border-b border-slate-100 px-3 py-2 dark:border-slate-800">
-        <button type="button" onClick={closeDetail} className="rounded-xl px-2 py-1.5 text-sm font-semibold text-lagoon-700 hover:bg-slate-100 dark:text-lagoon-300 dark:hover:bg-slate-800 lg:hidden">
+        <button type="button" onClick={closeDetail} className="rounded-xl px-2 py-1.5 text-sm font-semibold text-lagoon-700 hover:bg-slate-100 dark:text-lagoon-300 dark:hover:bg-slate-800 md:hidden">
           ‹ Back
         </button>
         {canManage && !isSent && detail && (
@@ -386,6 +399,9 @@ export default function Inbox() {
             Forward
           </button>
         )}
+        <button type="button" onClick={closeDetail} className={`${iconBtn} hidden md:grid ${canManage && detail ? '' : 'ml-auto'}`} title="Close (Esc)" aria-label="Close message">
+          <XIcon width="18" height="18" />
+        </button>
       </div>
     );
   }
@@ -407,7 +423,6 @@ export default function Inbox() {
       </ul>
     );
 
-  const balance = statement ? statement.closingBalance : null;
   const money = (n) => Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
   return (
@@ -459,134 +474,138 @@ export default function Inbox() {
         </div>
       )}
 
-      <div className="mt-4 grid grid-cols-1 overflow-hidden rounded-3xl bg-white dark:border dark:border-slate-700 dark:bg-slate-900 lg:h-[calc(100dvh-11rem)] lg:min-h-[560px] lg:grid-cols-[190px_minmax(0,340px)_minmax(0,1fr)] xl:grid-cols-[200px_360px_minmax(0,1fr)_270px]">
-        {/* ---------- folders ---------- */}
-        <nav aria-label="Folders" className="hidden min-w-0 flex-col gap-0.5 overflow-y-auto border-r border-slate-100 p-3 dark:border-slate-800 lg:flex">
-          {FOLDERS.map((f) => {
-            const Icon = f.icon;
-            const on = f.value === status;
-            return (
+      <div className="relative mt-4 flex h-[calc(100dvh-11rem)] min-h-[520px] flex-col overflow-hidden rounded-3xl bg-white dark:border dark:border-slate-700 dark:bg-slate-900">
+        {/* ---------- folders + search ---------- */}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3.5 pt-3.5">
+          <nav aria-label="Folders" className="flex min-w-0 flex-1 gap-1 overflow-x-auto">
+            {FOLDERS.map((f) => (
               <button
                 key={f.value}
                 type="button"
                 onClick={() => setStatus(f.value)}
-                aria-current={on ? 'true' : undefined}
-                className={`flex items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium ${
-                  on ? 'bg-lagoon-50 text-lagoon-700 dark:bg-lagoon-950 dark:text-lagoon-300' : 'text-slate-600 hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-800'
+                aria-pressed={f.value === status}
+                className={`whitespace-nowrap rounded-full px-3.5 py-1.5 text-sm font-medium ${
+                  f.value === status ? 'bg-slate-900 text-white dark:bg-lagoon-600' : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
                 }`}
               >
-                <Icon width="18" height="18" className="shrink-0" />
-                <span>{f.label}</span>
-                {f.count > 0 && <span className="ml-auto text-xs font-semibold tabular-nums">{f.count}</span>}
+                {f.label}
+                {f.count > 0 && <span className="ml-1.5 text-xs tabular-nums opacity-80">{f.count}</span>}
               </button>
-            );
-          })}
-          {sync && sync.configured && sync.status === 'ok' && (
-            <p className="mt-auto flex items-center gap-2 px-3 pt-4 text-xs text-slate-500 dark:text-slate-400">
-              <span className="h-2 w-2 rounded-full bg-emerald-500" /> Gmail synced
-            </p>
-          )}
-        </nav>
-
-        {/* ---------- list ---------- */}
-        <section aria-label="Messages" className={`min-h-0 min-w-0 flex-col border-r border-slate-100 dark:border-slate-800 ${selectedId ? 'hidden lg:flex' : 'flex'}`}>
-          <div className="flex flex-col gap-2.5 px-3.5 pb-2 pt-3.5">
-            <div className="lg:hidden">
-              <StatusFilterChips options={FOLDERS.map((f) => ({ value: f.value, label: f.count > 0 ? `${f.label} (${f.count})` : f.label }))} value={status} onChange={setStatus} />
-            </div>
+            ))}
+          </nav>
+          <div className="w-full sm:w-72">
             <SearchInput value={search} onChange={setSearch} placeholder="Search mail or clients" />
-            {!isSent && <div className="flex gap-1.5 overflow-x-auto">
-              {FILTERS.map(([k, l]) => (
-                <button
-                  key={k}
-                  type="button"
-                  onClick={() => setFilter(k)}
-                  aria-pressed={filter === k}
-                  className={`whitespace-nowrap rounded-full border px-3 py-1 text-[13px] font-medium ${
-                    filter === k ? 'border-transparent bg-lagoon-50 text-lagoon-700 dark:bg-lagoon-950 dark:text-lagoon-300' : 'border-slate-200 text-slate-500 dark:border-slate-700 dark:text-slate-400'
-                  }`}
-                >
-                  {l}
-                </button>
-              ))}
-            </div>}
           </div>
-          {status === 'trash' && canManage && data && data.total > 0 && (
-            <div className="mx-3.5 mb-2 flex items-center justify-between rounded-xl bg-slate-100 px-3 py-2 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-              <span>Deleted after 30 days.</span>
-              <button type="button" onClick={emptyTrash} className="font-semibold text-red-600 hover:underline dark:text-red-400">
-                Empty trash
+        </div>
+        {!isSent && (
+          <div className="flex gap-1.5 overflow-x-auto px-3.5 pb-2 pt-2.5">
+            {FILTERS.map(([k, l]) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setFilter(k)}
+                aria-pressed={filter === k}
+                className={`whitespace-nowrap rounded-full border px-3 py-1 text-[13px] font-medium ${
+                  filter === k ? 'border-transparent bg-lagoon-50 text-lagoon-700 dark:bg-lagoon-950 dark:text-lagoon-300' : 'border-slate-200 text-slate-500 dark:border-slate-700 dark:text-slate-400'
+                }`}
+              >
+                {l}
               </button>
-            </div>
-          )}
-          <div className="min-h-0 flex-1 overflow-y-auto">
-            {loading ? (
-              <p className="px-5 py-10 text-center text-sm text-slate-500 dark:text-slate-400">Loading…</p>
-            ) : shown.length === 0 ? (
-              <EmptyState
-                icon={<MailIcon />}
-                title={debouncedSearch ? 'No messages match your search' : filter !== 'all' ? 'No messages match this filter' : status === 'inbox' ? 'No messages yet' : 'Nothing here'}
-                message={debouncedSearch || filter !== 'all' ? undefined : EMPTY_TEXT[status]}
-              />
-            ) : (
-              <ul>
-                {shown.map((m, i) => {
-                  const when0 = isSent ? m.created_at : m.received_at;
-                  const group = dayGroup(when0);
-                  const showGroup = i === 0 || dayGroup(isSent ? shown[i - 1].created_at : shown[i - 1].received_at) !== group;
-                  const active = m.id === selectedId;
-                  const read = isSent || m.is_read;
-                  const who = isSent ? m.to_emails : senderLabel(m);
-                  return (
-                    <li key={m.id}>
-                      {showGroup && <div className="px-4 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">{group}</div>}
-                      <button
-                        type="button"
-                        onClick={() => openMessage(m.id)}
-                        aria-current={active ? 'true' : undefined}
-                        className={`grid w-full grid-cols-[36px_minmax(0,1fr)_auto] gap-x-2.5 border-l-[3px] px-3.5 py-2.5 text-left hover:bg-slate-50 dark:hover:bg-slate-800 ${
-                          active ? 'border-lagoon-600 bg-lagoon-50/60 dark:bg-slate-800' : 'border-transparent'
-                        }`}
-                      >
-                        <span className={`row-span-3 grid h-9 w-9 place-items-center rounded-full text-[13px] font-semibold ${avatarClass(who)}`}>{initials(who)}</span>
-                        <span className={`truncate text-sm ${read ? 'text-slate-700 dark:text-slate-300' : 'font-bold text-slate-900 dark:text-white'}`}>
-                          {!read && <span className="mr-1.5 inline-block h-1.5 w-1.5 rounded-full bg-lagoon-600 align-middle" aria-label="Unread" />}
-                          {isSent ? `To: ${who}` : who}
-                        </span>
-                        <span className="text-xs tabular-nums text-slate-500 dark:text-slate-400">{when(when0, { short: true })}</span>
-                        <span className={`col-span-2 truncate text-sm ${read ? 'text-slate-600 dark:text-slate-400' : 'font-semibold text-slate-800 dark:text-slate-200'}`}>{m.subject || '(no subject)'}</span>
-                        <span className="col-span-2 truncate text-[13px] text-slate-500 dark:text-slate-400">{(m.snippet || '').replace(/\s+/g, ' ')}</span>
-                        {(m.client_name || m.attachment_count > 0 || m.replied_at || m.assigned_to_name || (!isSent && m.workflow && m.workflow !== 'open') || (isSent && autoLabel(m.kind))) && (
-                          <span className="col-span-2 mt-1 flex flex-wrap items-center gap-1.5">
-                            {!isSent && m.workflow === 'waiting_client' && <span className="rounded-full bg-amber-50 px-2 py-px text-[11px] font-semibold text-amber-800 dark:bg-amber-950 dark:text-amber-300">Waiting on client</span>}
-                            {!isSent && m.workflow === 'resolved' && <span className="rounded-full bg-emerald-50 px-2 py-px text-[11px] font-semibold text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">Resolved</span>}
-                            {!isSent && m.assigned_to_name && <span className="rounded-full bg-slate-100 px-2 py-px text-[11px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">{m.assigned_to_name}</span>}
-                            {m.client_name && <span className="rounded-full bg-lagoon-50 px-2 py-px text-[11px] font-semibold text-lagoon-700 dark:bg-lagoon-950 dark:text-lagoon-300">{m.client_name}</span>}
-                            {isSent && autoLabel(m.kind) && <span className="rounded-full bg-slate-100 px-2 py-px text-[11px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">{autoLabel(m.kind)}</span>}
-                            {m.attachment_count > 0 && (
-                              <span className="inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400">
-                                <PaperclipIcon width="12" height="12" /> {m.attachment_count}
-                              </span>
-                            )}
-                            {m.replied_at && <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">Replied</span>}
-                          </span>
-                        )}
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
+            ))}
           </div>
-          {data && data.totalPages > 1 && (
-            <div className="border-t border-slate-100 px-3 py-1 dark:border-slate-800">
-              <Pagination page={data.page} totalPages={data.totalPages} onChange={setPage} />
-            </div>
+        )}
+        {status === 'trash' && canManage && data && data.total > 0 && (
+          <div className="mx-3.5 mb-2 flex items-center justify-between rounded-xl bg-slate-100 px-3 py-2 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+            <span>Messages in trash are deleted after 30 days.</span>
+            <button type="button" onClick={emptyTrash} className="font-semibold text-red-600 hover:underline dark:text-red-400">
+              Empty trash
+            </button>
+          </div>
+        )}
+
+        {/* ---------- table ---------- */}
+        <div className={`${ROW_GRID} hidden border-b border-slate-100 px-4 py-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:border-slate-800 dark:text-slate-400 md:grid`}>
+          <span />
+          <span>{isSent ? 'To' : 'From'}</span>
+          <span>Subject</span>
+          <span>{isSent ? 'Type' : 'Client'}</span>
+          <span>{isSent ? '' : 'Status'}</span>
+          <span>{isSent ? 'Sent by' : 'Assigned'}</span>
+          <span className="text-right">When</span>
+        </div>
+        <section aria-label="Messages" className="min-h-0 flex-1 overflow-y-auto">
+          {loading ? (
+            <p className="px-5 py-10 text-center text-sm text-slate-500 dark:text-slate-400">Loading…</p>
+          ) : shown.length === 0 ? (
+            <EmptyState
+              icon={<MailIcon />}
+              title={debouncedSearch ? 'No messages match your search' : filter !== 'all' ? 'No messages match this filter' : status === 'inbox' ? 'No messages yet' : 'Nothing here'}
+              message={debouncedSearch || filter !== 'all' ? undefined : EMPTY_TEXT[status]}
+            />
+          ) : (
+            shown.map((m) => {
+              const when0 = isSent ? m.created_at : m.received_at;
+              const read = isSent || m.is_read;
+              const who = isSent ? m.to_emails : senderLabel(m);
+              const active = m.id === selectedId;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => openMessage(m.id)}
+                  aria-current={active ? 'true' : undefined}
+                  className={`grid ${ROW_GRID} w-full border-b border-slate-100 px-4 py-2.5 text-left hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800 ${active ? 'bg-lagoon-50/60 dark:bg-slate-800' : ''}`}
+                >
+                  <span className={`grid h-9 w-9 place-items-center rounded-full text-[13px] font-semibold max-md:col-start-1 max-md:row-span-3 max-md:row-start-1 ${avatarClass(who)}`}>{initials(who)}</span>
+                  <span className={`truncate text-sm max-md:col-start-2 max-md:row-start-1 ${read ? 'text-slate-700 dark:text-slate-300' : 'font-bold text-slate-900 dark:text-white'}`}>
+                    {!read && <span className="mr-1.5 inline-block h-1.5 w-1.5 rounded-full bg-lagoon-600 align-middle" aria-label="Unread" />}
+                    {who}
+                  </span>
+                  <span className="flex min-w-0 gap-2 text-sm max-md:col-span-2 max-md:col-start-2 max-md:row-start-2">
+                    <span className={`shrink-0 max-w-[70%] truncate ${read ? 'text-slate-700 dark:text-slate-300' : 'font-semibold text-slate-900 dark:text-white'}`}>{m.subject || '(no subject)'}</span>
+                    <span className="truncate text-slate-500 dark:text-slate-400">{(m.snippet || '').replace(/\s+/g, ' ')}</span>
+                    {m.attachment_count > 0 && <PaperclipIcon width="14" height="14" className="shrink-0 self-center text-slate-400" />}
+                  </span>
+                  <span className="flex flex-wrap items-center gap-1.5 max-md:col-span-2 max-md:col-start-2 max-md:row-start-3 md:contents">
+                    <span className="min-w-0">
+                      {isSent
+                        ? autoLabel(m.kind) && <span className="rounded-full bg-slate-100 px-2 py-px text-[11px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">{autoLabel(m.kind)}</span>
+                        : m.client_name && <span className="inline-block max-w-full truncate rounded-full bg-lagoon-50 px-2 py-px text-[11px] font-semibold text-lagoon-700 dark:bg-lagoon-950 dark:text-lagoon-300">{m.client_name}</span>}
+                    </span>
+                    <span>
+                      {!isSent && (
+                        <span
+                          className={`rounded-full px-2 py-px text-[11px] font-semibold ${
+                            m.workflow === 'waiting_client'
+                              ? 'bg-amber-50 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
+                              : m.workflow === 'resolved'
+                                ? 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
+                                : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                          }`}
+                        >
+                          {WORKFLOW_LABEL[m.workflow] || 'Open'}
+                        </span>
+                      )}
+                    </span>
+                    <span className="truncate text-sm text-slate-500 dark:text-slate-400">{isSent ? m.sent_by_name || '—' : m.assigned_to_name || '—'}</span>
+                  </span>
+                  <span className="whitespace-nowrap text-xs tabular-nums text-slate-500 dark:text-slate-400 max-md:col-start-3 max-md:row-start-1 md:text-right">{when(when0, { short: true })}</span>
+                </button>
+              );
+            })
           )}
         </section>
+        {data && data.totalPages > 1 && (
+          <div className="border-t border-slate-100 px-3 py-1 dark:border-slate-800">
+            <Pagination page={data.page} totalPages={data.totalPages} onChange={setPage} />
+          </div>
+        )}
 
-        {/* ---------- open message ---------- */}
-        <section aria-label="Message" className={`min-h-0 min-w-0 flex-col xl:border-r xl:border-slate-100 xl:dark:border-slate-800 ${selectedId ? 'flex' : 'hidden lg:flex'}`}>
+        {/* ---------- message drawer ---------- */}
+        {selectedId && (
+          <>
+            <button type="button" aria-label="Close message" onClick={closeDetail} className="absolute inset-0 z-10 cursor-default bg-slate-900/30" />
+            <section aria-label="Message" className="drawer-in absolute inset-y-0 right-0 z-20 flex w-full min-w-0 flex-col bg-white shadow-2xl dark:bg-slate-900 md:w-[600px] md:max-w-[92%]">
           {!selectedId ? (
             <EmptyState icon={<MailIcon />} title="Select a message" message="Pick a message on the left to read it." />
           ) : detailLoading || !detail ? (
@@ -656,10 +675,38 @@ export default function Inbox() {
                       {detail.replied_by_name ? ` by ${detail.replied_by_name}` : ''}
                     </span>
                   )}
-                  {!isSent && balance !== null && (
-                    <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-200 xl:hidden">Balance {money(balance)}</span>
-                  )}
                 </div>
+                {!isSent && detail.client_id && statement && (
+                  <div className="mt-3 rounded-2xl bg-slate-50 px-3.5 py-2.5 text-sm dark:bg-slate-800">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                      <span className="font-display font-bold text-slate-900 dark:text-white">{detail.client_name}</span>
+                      <span className="text-slate-600 dark:text-slate-300">
+                        Balance due <b className="tabular-nums text-slate-900 dark:text-white">{money(statement.closingBalance)}</b>
+                      </span>
+                      {statement.openInvoices.some((i) => i.days_overdue > 0) && (
+                        <span className="rounded-full bg-red-50 px-2 py-px text-[11px] font-semibold text-red-700 dark:bg-red-950 dark:text-red-300">
+                          {statement.openInvoices.filter((i) => i.days_overdue > 0).length} overdue
+                        </span>
+                      )}
+                    </div>
+                    {statement.openInvoices.length > 0 && (
+                      <details className="mt-1.5">
+                        <summary className="cursor-pointer text-xs font-medium text-lagoon-700 dark:text-lagoon-300">Unpaid invoices ({statement.openInvoices.length})</summary>
+                        <ul className="mt-1.5 space-y-1">
+                          {statement.openInvoices.map((i) => (
+                            <li key={i.number} className="flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-300">
+                              <span>{i.number}</span>
+                              <span className="tabular-nums">
+                                {money(i.balance)}
+                                {i.days_overdue > 0 && <span className="ml-1.5 text-red-700 dark:text-red-300">{i.days_overdue}d late</span>}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      </details>
+                    )}
+                  </div>
+                )}
                 {!isSent && linking && clients && (
                   <div className="mt-2 flex flex-wrap items-center gap-2">
                     <div className="w-full max-w-xs">
@@ -808,51 +855,9 @@ export default function Inbox() {
               )}
             </>
           )}
-        </section>
-
-        {/* ---------- client panel (wide screens) ---------- */}
-        <aside aria-label="Client" className="hidden min-w-0 flex-col gap-3 overflow-y-auto p-4 xl:flex">
-          {!detail || isSent || !detail.client_id ? (
-            <p className="m-auto text-center text-sm text-slate-500 dark:text-slate-400">
-              {detail && !isSent ? 'No client matched. Use "Link to a client" to see their balance and invoices here.' : 'Client details appear here.'}
-            </p>
-          ) : (
-            <>
-              <div className="rounded-2xl bg-slate-50 p-3.5 dark:bg-slate-800">
-                <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Client</h3>
-                <p className="mt-1 font-display text-base font-bold text-slate-900 dark:text-white">{detail.client_name}</p>
-              </div>
-              {statement ? (
-                <>
-                  <div className="rounded-2xl bg-slate-50 p-3.5 dark:bg-slate-800">
-                    <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Balance due</h3>
-                    <p className="mt-1 font-display text-2xl font-bold tabular-nums text-slate-900 dark:text-white">{money(statement.closingBalance)}</p>
-                  </div>
-                  <div className="rounded-2xl bg-slate-50 p-3.5 dark:bg-slate-800">
-                    <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Unpaid invoices</h3>
-                    {statement.openInvoices.length === 0 ? (
-                      <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">None. All paid up.</p>
-                    ) : (
-                      <ul className="mt-1.5 space-y-1.5">
-                        {statement.openInvoices.map((i) => (
-                          <li key={i.number} className="flex items-center justify-between gap-2 text-sm">
-                            <span className="text-slate-600 dark:text-slate-300">{i.number}</span>
-                            <span className="text-right tabular-nums text-slate-900 dark:text-white">
-                              {money(i.balance)}
-                              {i.days_overdue > 0 && <span className="ml-1.5 rounded-full bg-red-50 px-1.5 py-px text-[11px] font-semibold text-red-700 dark:bg-red-950 dark:text-red-300">{i.days_overdue}d late</span>}
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-                </>
-              ) : canSeeStatement ? (
-                <p className="text-sm text-slate-500 dark:text-slate-400">Loading client details…</p>
-              ) : null}
-            </>
-          )}
-        </aside>
+            </section>
+          </>
+        )}
       </div>
 
       <ComposeModal
